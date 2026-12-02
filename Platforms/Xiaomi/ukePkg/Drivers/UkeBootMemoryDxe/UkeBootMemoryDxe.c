@@ -1,3 +1,4 @@
+#include <Library/UefiDecompressLib.h>
 /** @file
   Memory and RAM disk from the device tree the previous stage handed over.
 
@@ -16,7 +17,7 @@
   Nothing here depends on a hardware address; every range comes from the DT.
 **/
 
-#include <Uefi.h>
+#include <PiDxe.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
@@ -396,6 +397,7 @@ PublishInitrd (
   INT32       EndLength;
   UINT64      Start;
   UINT64      End;
+  EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Descriptor;
   EFI_HANDLE  Handle;
 
   Chosen = FdtPathOffset (Fdt, "/chosen");
@@ -428,6 +430,62 @@ PublishInitrd (
   // the real volume size: drop the partial tail sector instead of refusing
   // to publish the volume.
   //
+
+
+  //
+  // SEC must already have reserved and mapped the ABL handoff window. Adding
+  // SystemMemory here exposes the medium to AllocatePool; adding Reserved over
+  // an existing SystemMemory descriptor fails and cannot undo earlier damage.
+  // Never publish a live block device backed by unreserved allocator pages.
+  //
+  Status = gDS->GetMemorySpaceDescriptor (Start, &Descriptor);
+  if (EFI_ERROR (Status)) {
+    DEBUG ((DEBUG_ERROR, "UKEMEM: initrd descriptor 0x%lx %r\n", Start, Status));
+    return;
+  }
+  DEBUG ((DEBUG_ERROR, "UKEMEM: initrd GCD type %u range 0x%lx +0x%lx\n",
+          (UINT32)Descriptor.GcdMemoryType, Descriptor.BaseAddress, Descriptor.Length));
+  if ((Descriptor.GcdMemoryType != EfiGcdMemoryTypeReserved) ||
+      (Start < Descriptor.BaseAddress) ||
+      (End - Descriptor.BaseAddress > Descriptor.Length)) {
+    DEBUG ((DEBUG_ERROR, "UKEMEM: refusing unreserved initrd 0x%lx-0x%lx\n", Start, End));
+    return;
+  }
+
+  // Optional standard UEFI-compressed FAT. The original ABL buffer remains
+  // reserved. Decode only into the lower, disjoint part of that reservation.
+  if ((End - Start >= 512) &&
+      (ReadUnaligned32 ((UINT32 *)(UINTN)(Start + 4)) == 0x0A000000u)) {
+    UINT32 PackedSize = ReadUnaligned32 ((UINT32 *)(UINTN)Start);
+    UINT32 ExpandedSize = 0;
+    UINT32 ScratchSize = 0;
+    VOID *Scratch;
+    RETURN_STATUS Result;
+    CONST UINT64 Destination = 0xA8000000ULL;
+    CONST UINT64 Capacity = 0x0A000000ULL; // 160 MiB, ends at 0xB2000000
+    UINT64 FdtStart = (UINT64)(UINTN)Fdt;
+    UINT64 FdtEnd = FdtStart + FdtTotalSize (Fdt);
+    if ((PackedSize > End - Start - 8) || (PackedSize == 0)) { return; }
+    Result = UefiDecompressGetInfo ((VOID *)(UINTN)Start, PackedSize + 8,
+                                   &ExpandedSize, &ScratchSize);
+    if (RETURN_ERROR (Result) || ExpandedSize != Capacity ||
+        Start < Destination + Capacity ||
+        (FdtStart < Destination + Capacity && FdtEnd > Destination)) { return; }
+    Status = gDS->GetMemorySpaceDescriptor (Destination, &Descriptor);
+    if (EFI_ERROR (Status) || Descriptor.GcdMemoryType != EfiGcdMemoryTypeReserved ||
+        Destination < Descriptor.BaseAddress ||
+        Destination + Capacity > Descriptor.BaseAddress + Descriptor.Length) { return; }
+    Scratch = AllocatePool (ScratchSize);
+    if (Scratch == NULL) { return; }
+    Result = UefiDecompress ((VOID *)(UINTN)Start, (VOID *)(UINTN)Destination, Scratch);
+    FreePool (Scratch);
+    if (RETURN_ERROR (Result) ||
+        ((UINT8 *)(UINTN)Destination)[510] != 0x55 ||
+        ((UINT8 *)(UINTN)Destination)[511] != 0xAA) { return; }
+    Start = Destination;
+    End = Destination + ExpandedSize;
+    DEBUG ((DEBUG_ERROR, "UKEMEM: UEFI FAT decompressed %u to %u bytes\n", PackedSize, ExpandedSize));
+  }
   if (((End - Start) % RAM_BLOCK_SIZE) != 0) {
     End &= ~((UINT64)RAM_BLOCK_SIZE - 1);
     DEBUG ((DEBUG_ERROR, "UKEMEM: initrd end rounded to 0x%lx\n", End));
@@ -436,24 +494,9 @@ PublishInitrd (
     }
   }
 
-  //
-  // Add and map the initrd before any file system driver reads it; it can
-  // sit outside the DT /memory ranges.
-  //
-  Status = gDS->AddMemorySpace (
-                  EfiGcdMemoryTypeSystemMemory,
-                  Start,
-                  End - Start,
-                  EFI_MEMORY_UC | EFI_MEMORY_WC | EFI_MEMORY_WT | EFI_MEMORY_WB
-                  );
-  if (!EFI_ERROR (Status)) {
-    Status = gDS->SetMemorySpaceAttributes (Start, End - Start, EFI_MEMORY_WB);
-    if (EFI_ERROR (Status)) {
-      gDS->RemoveMemorySpace (Start, End - Start);
-    }
-  }
-
-  DEBUG ((DEBUG_ERROR, "UKEMEM: initrd memory 0x%lx-0x%lx %r\n", Start, End - 1, Status));
+  if ((End - Start < 512) ||
+      ((UINT8 *)(UINTN)Start)[510] != 0x55 ||
+      ((UINT8 *)(UINTN)Start)[511] != 0xAA) { return; }
 
   mRamBase                = (UINT8 *)(UINTN)Start;
   mMedia.MediaId          = 1;
