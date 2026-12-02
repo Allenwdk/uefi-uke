@@ -1,0 +1,18 @@
+[Defines]
+  INF_VERSION = 0x0001001B
+  BASE_NAME = UkePlatformSecLib
+  FILE_GUID = A977519D-AB95-4829-B848-228A07E3D361
+  MODULE_TYPE = SEC
+  VERSION_STRING = 1.0
+  LIBRARY_CLASS = PlatformSecLib
+[Sources]
+  UkePlatformSecLib.c
+  PlatformHelper.S
+[Packages]
+  ArmPkg/ArmPkg.dec
+  MdePkg/MdePkg.dec
+  SiliciumPkg/SiliciumPkg.dec
+  QcomPkg/QcomPkg.dec
+[LibraryClasses]
+  ArmSmmuDetachLib
+  MemoryMapLib

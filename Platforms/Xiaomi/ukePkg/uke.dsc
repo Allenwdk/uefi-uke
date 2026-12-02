@@ -73,6 +73,7 @@
   #
   # Memory Libraries
   #
+  PlatformSecLib|ukePkg/Library/UkePlatformSecLib/UkePlatformSecLib.inf
   MemoryMapLib|ukePkg/Library/MemoryMapLib/MemoryMapLib.inf
 
   #
