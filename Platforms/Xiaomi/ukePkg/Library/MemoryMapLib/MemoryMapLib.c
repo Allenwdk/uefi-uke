@@ -3,6 +3,10 @@
 // Reserved-memory ranges come from the live stock DT (uke-live.dtb).
 // UEFI-owned ranges follow the Mu-Silicium FD/stack layout used by muyu/sheng.
 #include <Library/MemoryMapLib.h>
+#include <Library/BaseLib.h>
+#include <Library/BaseMemoryLib.h>
+#include <Library/FdtLib.h>
+#include "UkeMemoryMap.h"
 
 STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   {"gunyah_hyp_region@80000000", 0x80000000, 0x00E00000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
@@ -21,7 +25,7 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   {"smem_region@81d00000", 0x81D00000, 0x00200000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"adsp_mhi_region@81f00000", 0x81F00000, 0x00020000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"pvm_fw_region@824a0000", 0x824A0000, 0x00100000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
-  {"hyp_mem_database_region@825a0000", 0x825A0000, 0x00060000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
+  {"hyp_mem_database@825a0000", 0x825A0000, 0x00060000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"global_sync_region@82600000", 0x82600000, 0x00100000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"tz_stat_region@82700000", 0x82700000, 0x00100000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"qdss_apps_region@82800000", 0x82800000, 0x02000000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
@@ -103,12 +107,264 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   {"APSS_HM", 0x17000000, 0x02000000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
 };
 
+// Dynamic range handling adapted from UniXNU/uefi-sheng@4e782bdc (MIT).
+#define UKE_RANGE_LIMIT MAX_ARM_MEMORY_REGION_DESCRIPTOR_COUNT
+#define UKE_PAGE_MASK 0xfffULL
+
+typedef struct { UINT64 Base; UINT64 End; } UKE_RAM_RANGE;
+STATIC EFI_MEMORY_REGION_DESCRIPTOR mPrepared[UKE_RANGE_LIMIT];
+STATIC UINTN mPreparedCount;
+
+STATIC BOOLEAN
+UkeEnabled (CONST VOID *Fdt, INT32 Node)
+{
+  INT32 Length;
+  CONST CHAR8 *Status = FdtGetProp (Fdt, Node, "status", &Length);
+  return Status == NULL ||
+    (Length == 3 && CompareMem (Status, "ok", 3) == 0) ||
+    (Length == 5 && CompareMem (Status, "okay", 5) == 0);
+}
+
+STATIC BOOLEAN
+UkeRanges (CONST VOID *Fdt, INT32 Node, UKE_RAM_RANGE *Ranges, UINTN *Count)
+{
+  INT32 Length;
+  CONST UINT8 *Reg = FdtGetProp (Fdt, Node, "reg", &Length);
+  if (Reg == NULL) { return TRUE; }
+  if (Length < 0 || (Length % 16) != 0) { return FALSE; }
+  for (INT32 At = 0; At < Length; At += 16) {
+    UINT64 Base = Fdt64ToCpu (ReadUnaligned64 (Reg + At));
+    UINT64 Size = Fdt64ToCpu (ReadUnaligned64 (Reg + At + 8));
+    if (Size == 0) { continue; }
+    if (Size > MAX_UINT64 - Base || *Count == UKE_RANGE_LIMIT) { return FALSE; }
+    Ranges[(*Count)++] = (UKE_RAM_RANGE){Base, Base + Size};
+  }
+  return TRUE;
+}
+
+STATIC BOOLEAN
+UkeTwoCells (CONST VOID *Fdt, INT32 Node, CONST CHAR8 *Name)
+{
+  INT32 Length;
+  CONST VOID *Value = FdtGetProp (Fdt, Node, Name, &Length);
+  return Value != NULL && Length == 4 && Fdt32ToCpu (ReadUnaligned32 (Value)) == 2;
+}
+
+STATIC BOOLEAN
+UkeCut (UKE_RAM_RANGE *Ranges, UINTN *Count, UKE_RAM_RANGE Cut)
+{
+  UKE_RAM_RANGE Out[UKE_RANGE_LIMIT];
+  UINTN Used = 0;
+  for (UINTN I = 0; I < *Count; I++) {
+    UKE_RAM_RANGE R = Ranges[I];
+    if (R.End <= Cut.Base || R.Base >= Cut.End) {
+      if (Used == UKE_RANGE_LIMIT) { return FALSE; }
+      Out[Used++] = R;
+    } else {
+      if (R.Base < Cut.Base) {
+        if (Used == UKE_RANGE_LIMIT) { return FALSE; }
+        Out[Used++] = (UKE_RAM_RANGE){R.Base, Cut.Base};
+      }
+      if (R.End > Cut.End) {
+        if (Used == UKE_RANGE_LIMIT) { return FALSE; }
+        Out[Used++] = (UKE_RAM_RANGE){Cut.End, R.End};
+      }
+    }
+  }
+  CopyMem (Ranges, Out, Used * sizeof (*Out));
+  *Count = Used;
+  return TRUE;
+}
+
+STATIC BOOLEAN
+UkeAppend (EFI_MEMORY_REGION_DESCRIPTOR Descriptor, UINT64 Base, UINT64 End, UINTN *Count)
+{
+  if (End <= Base) { return TRUE; }
+  if ((Base | End) & UKE_PAGE_MASK) { return FALSE; }
+  if (*Count >= UKE_RANGE_LIMIT - 1) { return FALSE; }
+  Descriptor.Address = Base;
+  Descriptor.Length = End - Base;
+  mPrepared[(*Count)++] = Descriptor;
+  return TRUE;
+}
+
+STATIC EFI_MEMORY_REGION_DESCRIPTOR
+UkeFreeDescriptor (VOID)
+{
+  EFI_MEMORY_REGION_DESCRIPTOR Result = {
+    "FDT RAM", 0, 0, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN
+  };
+  return Result;
+}
+
+STATIC BOOLEAN
+UkeInitrd (CONST VOID *Fdt, UKE_RAM_RANGE *Range)
+{
+  INT32 Chosen = FdtPathOffset (Fdt, "/chosen");
+  INT32 StartLength, EndLength;
+  if (Chosen < 0) { return FALSE; }
+  CONST VOID *Start = FdtGetProp (Fdt, Chosen, "linux,initrd-start", &StartLength);
+  CONST VOID *End = FdtGetProp (Fdt, Chosen, "linux,initrd-end", &EndLength);
+  if (Start == NULL || End == NULL || (StartLength != 4 && StartLength != 8) ||
+      (EndLength != 4 && EndLength != 8)) { return FALSE; }
+  Range->Base = StartLength == 4 ? Fdt32ToCpu (ReadUnaligned32 (Start)) :
+    Fdt64ToCpu (ReadUnaligned64 (Start));
+  Range->End = EndLength == 4 ? Fdt32ToCpu (ReadUnaligned32 (End)) :
+    Fdt64ToCpu (ReadUnaligned64 (End));
+  return Range->Base < Range->End && Range->End <= MAX_UINT64 - UKE_PAGE_MASK;
+}
+
+
+VOID
+UkePrepareMemoryMap (IN CONST VOID *Fdt)
+{
+  UKE_RAM_RANGE Free[UKE_RANGE_LIMIT];
+  UKE_RAM_RANGE Reserved[UKE_RANGE_LIMIT];
+  UKE_RAM_RANGE Inputs[3];
+  UINTN FreeCount = 0, ReservedCount = 0, Count = 0;
+  INT32 Root, Memory, Res, Length;
+  CONST VOID *Value;
+
+  mPreparedCount = 0;
+  if (Fdt == NULL || ((UINTN)Fdt & 3) || FdtCheckHeader (Fdt) != 0) { return; }
+  Root = FdtPathOffset (Fdt, "/");
+  Memory = FdtPathOffset (Fdt, "/memory");
+  Res = FdtPathOffset (Fdt, "/reserved-memory");
+  // Bound the map to the recorded 12 GiB Uke live bank layout.
+  if (Root < 0 || Memory < 0 || Res < 0 ||
+      !UkeTwoCells (Fdt, Root, "#address-cells") || !UkeTwoCells (Fdt, Root, "#size-cells") ||
+      !UkeTwoCells (Fdt, Res, "#address-cells") || !UkeTwoCells (Fdt, Res, "#size-cells")) { return; }
+  Value = FdtGetProp (Fdt, Memory, "ddr_size", &Length);
+  if (Value == NULL || Length != 4 || Fdt32ToCpu (ReadUnaligned32 (Value)) != 12 ||
+      !UkeEnabled (Fdt, Memory) || !UkeRanges (Fdt, Memory, Free, &FreeCount) ||
+      FreeCount == 0 || !UkeInitrd (Fdt, &Inputs[0])) { return; }
+  UINTN HighBanks = 0;
+  for (UINTN I = 0; I < FreeCount; I++) {
+    UINT64 Base = Free[I].Base;
+    UINT64 End = Free[I].End;
+    if (!((Base >= 0x80000000ULL && End <= 0x100000000ULL) ||
+          (Base >= 0x880000000ULL && End <= 0xb00000000ULL))) { return; }
+    if (Base == 0x8c0000000ULL && End == 0x980000000ULL) { HighBanks |= 1; }
+    if (Base == 0x980000000ULL && End == 0xb00000000ULL) { HighBanks |= 2; }
+    for (UINTN J = 0; J < I; J++) {
+      if (Base < Free[J].End && End > Free[J].Base) { return; }
+    }
+  }
+  if (HighBanks != 3) { return; }
+  for (INT32 Node = FdtFirstSubnode (Fdt, Res); Node >= 0; Node = FdtNextSubnode (Fdt, Node)) {
+    if (UkeEnabled (Fdt, Node) && !UkeRanges (Fdt, Node, Reserved, &ReservedCount)) { return; }
+  }
+  // Preserve the FDT reservation block, including entries outside /reserved-memory.
+  UINT32 Total = FdtTotalSize (Fdt);
+  UINT32 Offset = Fdt32ToCpu (ReadUnaligned32 ((CONST UINT8 *)Fdt + 16));
+  BOOLEAN Terminated = FALSE;
+  if (Total < 40 || Total > SIZE_4MB || Offset < 40 || (Offset & 7)) { return; }
+  while (Offset <= Total && Total - Offset >= 16) {
+    UINT64 Base = Fdt64ToCpu (ReadUnaligned64 ((CONST UINT8 *)Fdt + Offset));
+    UINT64 Size = Fdt64ToCpu (ReadUnaligned64 ((CONST UINT8 *)Fdt + Offset + 8));
+    Offset += 16;
+    if (Base == 0 && Size == 0) { Terminated = TRUE; break; }
+    if (Size > MAX_UINT64 - Base || ReservedCount == UKE_RANGE_LIMIT) { return; }
+    Reserved[ReservedCount++] = (UKE_RAM_RANGE){Base, Base + Size};
+  }
+  if (!Terminated) { return; }
+  for (UINTN I = 0; I < ReservedCount; I++) {
+    if (!UkeCut (Free, &FreeCount, Reserved[I])) { return; }
+  }
+  // Keep the ADSP's fixed DMA buffer and both ABL handoff inputs out of DXE allocations.
+  if (!UkeCut (Free, &FreeCount, (UKE_RAM_RANGE){0xd0000000, 0xd0010000}) ||
+      (UINT64)(UINTN)Fdt > MAX_UINT64 - Total - UKE_PAGE_MASK) { return; }
+  Inputs[1] = (UKE_RAM_RANGE){(UINT64)(UINTN)Fdt, (UINT64)(UINTN)Fdt + Total};
+  // UkeBootMemoryDxe decodes the 160 MiB FAT here before it publishes BlockIo.
+  // Keep this destination reserved through SEC/DXE; DarwinBoot later releases
+  // its verified payload pages from the final ExitBootServices map.
+  Inputs[2] = (UKE_RAM_RANGE){0xa8000000ULL, 0xb2000000ULL};
+  // The sub-8C high fragments retain their existing qualification boundary.
+  if (!UkeCut (Free, &FreeCount, (UKE_RAM_RANGE){0x880000000ULL, 0x8c0000000ULL})) { return; }
+  for (UINTN I = 0; I < ARRAY_SIZE (Inputs); I++) {
+    if (!((Inputs[I].Base >= 0x80000000ULL && Inputs[I].End <= 0x100000000ULL) ||
+          (Inputs[I].Base >= 0x880000000ULL && Inputs[I].End <= 0xb00000000ULL))) { return; }
+    Inputs[I].Base &= ~UKE_PAGE_MASK;
+    Inputs[I].End = (Inputs[I].End + UKE_PAGE_MASK) & ~UKE_PAGE_MASK;
+    if (!UkeCut (Free, &FreeCount, Inputs[I])) { return; }
+  }
+  for (UINTN I = 0; I < ARRAY_SIZE (gMemoryDescriptor); I++) {
+    EFI_MEMORY_REGION_DESCRIPTOR D = gMemoryDescriptor[I];
+    // Upstream uefi-sheng#9 reclamation, with Uke's compressed source, decode
+    // destination and live FDT removed before the legacy handoff is split.
+    BOOLEAN Reclaim = D.Address == 0xa8000000ULL &&
+      AsciiStrCmp (D.Name, "ABL Boot Handoff") == 0;
+    // Existing free memory is also bounded by the live bank table. In particular,
+    // the stale 0xe671d000 run must not include the inaccessible firmware gap.
+    BOOLEAN ExistingFree = D.MemoryType == Conv && D.ResourceType == SYS_MEM;
+    if (!Reclaim && !ExistingFree) {
+      if (!UkeAppend (D, D.Address, D.Address + D.Length, &Count)) { return; }
+      continue;
+    }
+    UKE_RAM_RANGE Keep[UKE_RANGE_LIMIT] = {{D.Address, D.Address + D.Length}};
+    UINTN KeepCount = 1;
+    for (UINTN J = 0; J < FreeCount; J++) {
+      UINT64 Base = MAX (D.Address, Free[J].Base);
+      UINT64 End = MIN (D.Address + D.Length, Free[J].End);
+      Base = (Base + 0xfff) & ~0xfffULL;
+      End &= ~0xfffULL;
+      if (Base >= End) { continue; }
+      EFI_MEMORY_REGION_DESCRIPTOR Available = ExistingFree ? D : UkeFreeDescriptor ();
+      if (!UkeAppend (Available, Base, End, &Count) ||
+          !UkeCut (Keep, &KeepCount, (UKE_RAM_RANGE){Base, End})) { return; }
+    }
+    // Unproven parts stay reserved, including active firmware and peripheral ranges.
+    for (UINTN J = 0; J < KeepCount; J++) {
+      EFI_MEMORY_REGION_DESCRIPTOR Held = D;
+      if (ExistingFree) {
+        Held.ResourceType = MEM_RES;
+        Held.MemoryType = Reserv;
+        Held.HobOption = HobOnlyNoCacheSetting;
+        // Boot inputs are explicitly mapped below.
+        for (UINTN K = 0; K < ARRAY_SIZE (Inputs); K++) {
+          if (Inputs[K].Base < Keep[J].End && Inputs[K].End > Keep[J].Base) {
+            Held.HobOption = AddMem;
+            break;
+          }
+        }
+      }
+      if (!UkeAppend (Held, Keep[J].Base, Keep[J].End, &Count)) { return; }
+    }
+  }
+  // Map handoff inputs that lie in gaps in the original firmware map.
+  for (UINTN I = 0; I < ARRAY_SIZE (Inputs); I++) {
+    UKE_RAM_RANGE Missing[UKE_RANGE_LIMIT] = {Inputs[I]};
+    UINTN MissingCount = 1;
+    for (UINTN J = 0; J < Count; J++) {
+      if (!UkeCut (Missing, &MissingCount, (UKE_RAM_RANGE){mPrepared[J].Address,
+          mPrepared[J].Address + mPrepared[J].Length})) { return; }
+    }
+    EFI_MEMORY_REGION_DESCRIPTOR Held = {
+      "ABL input", 0, 0, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_BACK_XN
+    };
+    for (UINTN J = 0; J < MissingCount; J++) {
+      if (!UkeAppend (Held, Missing[J].Base, Missing[J].End, &Count)) { return; }
+    }
+  }
+  // Add bank fragments omitted by the static map, including the 30 MiB high run.
+  for (UINTN I = 0; I < Count; I++) {
+    if (!UkeCut (Free, &FreeCount, (UKE_RAM_RANGE){mPrepared[I].Address,
+        mPrepared[I].Address + mPrepared[I].Length})) { return; }
+  }
+  for (UINTN I = 0; I < FreeCount; I++) {
+    UINT64 Base = (Free[I].Base + 0xfff) & ~0xfffULL;
+    UINT64 End = Free[I].End & ~0xfffULL;
+    if (!UkeAppend (UkeFreeDescriptor (), Base, End, &Count)) { return; }
+  }
+  mPreparedCount = Count;
+}
+
 VOID
 GetMemoryMap (
   OUT EFI_MEMORY_REGION_DESCRIPTOR **MemoryDescriptor,
-  OUT UINT8                         *MemoryDescriptorCount
-  )
+  OUT UINT8                         *MemoryDescriptorCount)
 {
-  *MemoryDescriptor      = gMemoryDescriptor;
-  *MemoryDescriptorCount = ARRAY_SIZE (gMemoryDescriptor);
+  // Pass Data
+  *MemoryDescriptor      = mPreparedCount ? mPrepared : gMemoryDescriptor;
+  *MemoryDescriptorCount = mPreparedCount ? (UINT8)mPreparedCount : ARRAY_SIZE (gMemoryDescriptor);
 }
