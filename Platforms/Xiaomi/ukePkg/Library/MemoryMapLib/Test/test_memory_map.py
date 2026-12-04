@@ -324,7 +324,9 @@ def main():
             assert not any(d.MemoryType == CONV and d.Address < end and d.Address+d.Length > base for d in descs), hex(base)
         reclaimed = sum(d.Length for d in descs if d.MemoryType == CONV and 0xA8000000 <= d.Address < 0xB8000000)
         assert reclaimed > 0
-        assert not any(d.MemoryType == CONV and 0x880000000 <= d.Address < 0x8C0000000 for d in descs)
+        high_sub8c = sum(d.Length for d in descs if d.MemoryType == CONV and 0x880000000 <= d.Address < 0x8C0000000)
+        assert high_sub8c == 0x2F900000, f'expected 0x2F900000 bytes in 0x880..0x8C0 CONV, got {high_sub8c:#x}'
+        assert not any(d.MemoryType == CONV and d.Address < 0x8C0000000 and d.Address + d.Length > 0x8AF900000 for d in descs)
         assert all(d.Length % 4096 == 0 and d.Address % 4096 == 0 for d in ram)
         print(f'PASS: Uke 12 GiB live map, {len(descs)}/128 descriptors, {reclaimed // 1024} KiB reclaimed; decode/source/FDT/firmware/display preserved')
         # Missing high banks, damaged FDT and overflowing reservations preserve the static map.

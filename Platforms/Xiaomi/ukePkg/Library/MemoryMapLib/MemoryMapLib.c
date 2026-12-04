@@ -88,7 +88,8 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   // RunEnd merges them into one 9 GiB conventional run (0x8C0000000..0xB00000000). Declared statically
   // the sheng way (uefi-sheng MemoryMapLib "DRAM bank 1 low/high"), because gDS->AddMemorySpace in
   // UkeBootMemoryDxe cannot map ranges outside the SEC page tables (its ADD_BELOW = SIZE_4GB).
-  // 0x880000000/0x8B0000000/0x8B8100000 pieces are left out until the big run is validated.
+  // The 0x880000000..0x8C0000000 live-DT fragments (e.g. 0x880000000..0x8AF900000) are
+  // left out of the static map and appended from the live FDT below when unreserved.
   {"DRAM bank high 0x8C0000000", 0x8C0000000, 0xC0000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   {"DRAM bank high 0x980000000", 0x980000000, 0x180000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   {"IMEM Base", 0x14680000, 0x0002A000, NoHob, MMAP_IO, INITIALIZED, Conv, NS_DEVICE},
@@ -279,8 +280,6 @@ UkePrepareMemoryMap (IN CONST VOID *Fdt)
   // Keep this destination reserved through SEC/DXE; DarwinBoot later releases
   // its verified payload pages from the final ExitBootServices map.
   Inputs[2] = (UKE_RAM_RANGE){0xa8000000ULL, 0xb2000000ULL};
-  // The sub-8C high fragments retain their existing qualification boundary.
-  if (!UkeCut (Free, &FreeCount, (UKE_RAM_RANGE){0x880000000ULL, 0x8c0000000ULL})) { return; }
   for (UINTN I = 0; I < ARRAY_SIZE (Inputs); I++) {
     if (!((Inputs[I].Base >= 0x80000000ULL && Inputs[I].End <= 0x100000000ULL) ||
           (Inputs[I].Base >= 0x880000000ULL && Inputs[I].End <= 0xb00000000ULL))) { return; }
