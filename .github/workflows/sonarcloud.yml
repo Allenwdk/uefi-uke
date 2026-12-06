@@ -1,0 +1,31 @@
+name: "SonarCloud"
+
+on:
+  push:
+    branches: ["uke"]
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+jobs:
+  sonarcloud:
+    name: SonarCloud C & Python Analysis (uke)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Authenticate with SonarQube Cloud (OIDC)
+        uses: SonarSource/sonarqube-auth-action@v1
+        id: sonarqube-auth
+
+      - name: SonarCloud Scan
+        uses: SonarSource/sonarqube-scan-action@v8
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

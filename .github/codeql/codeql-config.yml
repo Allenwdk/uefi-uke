@@ -1,0 +1,11 @@
+name: "Mu-Silicium (uke) CodeQL Config"
+
+paths:
+  - Platforms/Xiaomi/ukePkg
+  - Resources/UkePatches
+
+packs:
+  cpp:
+    - codeql/cpp-queries:codeql-suites/cpp-security-extended.qls
+  python:
+    - codeql/python-queries:codeql-suites/python-security-extended.qls
