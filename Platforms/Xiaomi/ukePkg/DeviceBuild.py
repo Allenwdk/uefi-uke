@@ -139,7 +139,6 @@ class PlatformBuilder (UefiBuilder, BuildSettingsManager):
 
     def GetLoggingLevel (self, loggerType):
         return logging.INFO
-        return super().GetLoggingLevel(loggerType)
 
     def SetPlatformEnv (self):
         logging.debug ("PlatformBuilder SetPlatformEnv")

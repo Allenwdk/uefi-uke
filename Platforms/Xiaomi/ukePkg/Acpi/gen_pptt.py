@@ -12,8 +12,24 @@ Topology (1 physical package, 8 cores matching MADT AcpiUid 0..7):
 from __future__ import annotations
 
 import argparse
+import os
 import struct
+import tempfile
 from pathlib import Path
+
+ACPI_DIR = Path(__file__).resolve().parent
+
+
+def _validate_output_path(raw_path: str) -> Path:
+    resolved = os.path.realpath(raw_path)
+    allowed = [
+        os.path.realpath(str(ACPI_DIR)),
+        os.path.realpath(os.getcwd()),
+        os.path.realpath(tempfile.gettempdir()),
+    ]
+    if not any(resolved == base or resolved.startswith(base + os.sep) for base in allowed):
+        raise SystemExit(f"Output path {raw_path!r} is outside allowed workspace/temp directories")
+    return Path(resolved)
 
 DEFAULT_CACHE_CFG = {
     "a520_l1i_kb": 32,   "a520_l1i_ways": 4,  "a520_l1i_line": 64,
@@ -112,11 +128,11 @@ def verify_pptt(pptt: bytes) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("-o", "--out", default=str(Path(__file__).resolve().parent / "PPTT.aml"))
+    ap.add_argument("-o", "--out", default=str(ACPI_DIR / "PPTT.aml"))
     args = ap.parse_args()
     data = build_pptt(DEFAULT_CACHE_CFG)
     verify_pptt(data)
-    out = Path(args.out)
+    out = _validate_output_path(args.out)
     out.write_bytes(data)
     print(f"Wrote {out} ({len(data)} bytes)")
 

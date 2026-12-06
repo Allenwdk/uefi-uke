@@ -22,10 +22,10 @@ jobs:
           fetch-depth: 0
 
       - name: Authenticate with SonarQube Cloud (OIDC)
-        uses: SonarSource/sonarqube-auth-action@v1
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1
         id: sonarqube-auth
 
       - name: SonarCloud Scan
-        uses: SonarSource/sonarqube-scan-action@v8
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
