@@ -13,8 +13,8 @@ git -C "${ROOT}/Common/Mu" apply --ignore-whitespace "${PATCH_DIR}/Common-Mu-uke
 cp "${PATCH_DIR}/UkeUfsSnapshot.c" "${PATCH_DIR}/UkeUfsSnapshot.h" "${ROOT}/Common/Mu/PcBdsPkg/MsBootPolicy/"
 
 echo "[uke] Applying Mu_Basecore patch..."
-git -C "${ROOT}/Mu_Basecore" apply --check --ignore-whitespace "${PATCH_DIR}/Mu-Basecore-uke.patch"
-git -C "${ROOT}/Mu_Basecore" apply --ignore-whitespace "${PATCH_DIR}/Mu-Basecore-uke.patch"
+git -C "${ROOT}/Mu_Basecore" apply --check --ignore-whitespace "${PATCH_DIR}/Basecore-uke.patch"
+git -C "${ROOT}/Mu_Basecore" apply --ignore-whitespace "${PATCH_DIR}/Basecore-uke.patch"
 
 echo "[uke] Compiling ukePkg ACPI ASL tables with iasl..."
 for asl in UkeSsdtEmpty.asl UkeUfs.asl UkeUsb.asl UkeSensorHubRev57.asl UkePeripherals.asl UkeCpuCppc_amu.asl; do

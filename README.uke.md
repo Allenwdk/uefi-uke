@@ -20,8 +20,8 @@ Fork of [Project-Silicium/Mu-Silicium](https://github.com/Project-Silicium/Mu-Si
   - `PlatformBootManager.c`, `BootManager.c`, `MsBootOptionsLib.c`, `RamManager.c`
 - `Resources/UkePatches/`:
   - `Common-Mu-uke.patch` + `UkeUfsSnapshot.{c,h}` for `Common/Mu` (`microsoft/mu_plus`)
-  - `Mu-Basecore-uke.patch` for `Mu_Basecore` (`microsoft/mu_basecore`)
-  - `Mu-Basecore-diag-reset-halt.patch` (optional debug halt patch; not applied by default)
+  - `Basecore-uke.patch` for `Mu_Basecore` (`microsoft/mu_basecore`)
+  - `Basecore-diag-reset-halt.patch` (optional debug halt patch; not applied by default)
   - `apply_uke_patches.sh`: applies submodule patches and builds `.aml` tables via `iasl` + `gen_pptt.py`
 
 ## Proprietary Binaries Strictly Excluded

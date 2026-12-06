@@ -1,0 +1,23 @@
+diff --git a/MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystem.c b/MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystem.c
+index 72bb1d2b..b5452d36 100644
+--- a/MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystem.c
++++ b/MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystem.c
+@@ -260,6 +260,18 @@ RuntimeServiceResetSystem (
+       ));
+   }
+ 
++  // UKE_DIAG: intercept every boot-time reset so the caller and reason stay on screen
++  if (!EfiAtRuntime ()) {
++    DEBUG ((DEBUG_ERROR, "\n\n#### UKE_DIAG ResetSystem INTERCEPTED ####\n"));
++    DEBUG ((DEBUG_ERROR, "#### Type=%d (%s) Status=%r (0x%lx)\n", ResetType, (ResetType < ARRAY_SIZE (mResetTypeStr)) ? mResetTypeStr[ResetType] : L"?", ResetStatus, (UINT64)ResetStatus));
++    DEBUG ((DEBUG_ERROR, "#### Caller=0x%p DataSize=0x%lx\n", RETURN_ADDRESS (0), (UINT64)DataSize));
++    if ((ResetData != NULL) && (DataSize >= sizeof (CHAR16))) {
++      DEBUG ((DEBUG_ERROR, "#### ResetData=%s\n", (CHAR16 *)ResetData));
++    }
++    DEBUG ((DEBUG_ERROR, "#### Halted. Long-press power to reboot.\n"));
++    CpuDeadLoop ();
++  }
++
+   if (mResetNotifyDepth <= MAX_RESET_NOTIFY_DEPTH) {
+     if (!EfiAtRuntime ()) {
+       //

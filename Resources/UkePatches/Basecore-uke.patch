@@ -1,0 +1,33 @@
+diff --git a/MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatform.c b/MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatform.c
+index 8b58b9e6..d31abd94 100644
+--- a/MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatform.c
++++ b/MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatform.c
+@@ -248,5 +248,5 @@ AcpiPlatformEntryPoint (
+   //
+   // The driver does not require to be kept loaded.
+   //
+-  return EFI_REQUEST_UNLOAD_IMAGE;
++  return EFI_SUCCESS;
+ }
+diff --git a/MdeModulePkg/Universal/BdsDxe/BdsEntry.c b/MdeModulePkg/Universal/BdsDxe/BdsEntry.c
+index 0315390c..f06f1aad 100644
+--- a/MdeModulePkg/Universal/BdsDxe/BdsEntry.c
++++ b/MdeModulePkg/Universal/BdsDxe/BdsEntry.c
+@@ -415,7 +415,9 @@ BootBootOptions (
+     // All the driver options should have been processed since
+     // now boot will be performed.
+     //
++    DEBUG ((EFI_D_INFO, "UKE: [BDS-ENTRY] Booting: %s (Option 0x%04x)\n", BootOptions[Index].Description, BootOptions[Index].OptionNumber));
+     EfiBootManagerBoot (&BootOptions[Index]);
++    DEBUG (((EFI_ERROR (BootOptions[Index].Status) ? EFI_D_ERROR : EFI_D_INFO), "UKE: [BDS-ENTRY] EfiBootManagerBoot returned Status=%r\n", BootOptions[Index].Status));
+ 
+     PlatformBootManagerProcessBootCompletion (&BootOptions[Index]);        // MU_CHANGE 00076 - record boot status
+     //
+@@ -971,6 +973,7 @@ BdsEntry (
+   PERF_INMODULE_BEGIN ("PlatformBootManagerAfterConsole");
+   PlatformBootManagerAfterConsole ();
+   PERF_INMODULE_END ("PlatformBootManagerAfterConsole");
++  DEBUG ((EFI_D_INFO, "UKE: [BDS-ENTRY] AfterConsole returned successfully\n"));
+ 
+   //
+   // If any component set PcdTestKeyUsed to TRUE because use of a test key
