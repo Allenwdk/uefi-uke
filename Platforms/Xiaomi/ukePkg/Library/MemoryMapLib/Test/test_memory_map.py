@@ -329,8 +329,16 @@ def main():
         assert not any(d.MemoryType == CONV and d.Address < 0x8C0000000 and d.Address + d.Length > 0x8AF900000 for d in descs)
         assert all(d.Length % 4096 == 0 and d.Address % 4096 == 0 for d in ram)
         print(f'PASS: Uke 12 GiB live map, {len(descs)}/128 descriptors, {reclaimed // 1024} KiB reclaimed; decode/source/FDT/firmware/display preserved')
-        # Missing high banks, damaged FDT and overflowing reservations preserve the static map.
-        bad = build_fdt(memory[:-1], reserved, [], 0xB5CD7000, 0xB7FFF4CC)
+        for size_gib, bank_end in [(8, 0xA00000000), (16, 0xC00000000)]:
+            banks = [*memory[:3], (0x8C0000000, bank_end - 0x8C0000000)]
+            sku_fdt = build_fdt(banks, reserved, [], 0xB5CD7000, 0xB7FFF4CC)
+            sku_descs = run_case(lib, fdt_address, sku_fdt)
+            high_free = [d for d in sku_descs if d.MemoryType == CONV and d.Address >= 0x8C0000000]
+            assert high_free and max(d.Address + d.Length for d in high_free) == bank_end
+            print(f'PASS: {size_gib} GiB high bank follows live FDT')
+
+        # A missing high bank or damaged FDT must retain the static reservations.
+        bad = build_fdt([memory[0]], reserved, [], 0xB5CD7000, 0xB7FFF4CC)
         out = (Descriptor * 128)(); count = ctypes.c_uint8()
         assert lib.run_prepare_at(ctypes.c_uint64(fdt_address), bad, len(bad), out, ctypes.byref(count)) == 0
         broken = bytearray(fdt); broken[0] = 0
