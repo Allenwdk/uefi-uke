@@ -242,8 +242,10 @@ MsBootOptionsLibRegisterDefaultBootOptions ()
   EFI_PLATFORM_BOOT_OPTION *BootOption;
   UINT8                     BootOptionCount;
 
-  // Register Default Boot Options
-  RegisterFvBootOption (&gMsBootPolicyFileGuid,              L"Internal Storage", (UINTN)-1, LOAD_OPTION_ACTIVE, (UINT8 *)"SSD", sizeof ("SSD"));
+  // Register Internal Storage as BootOrder[0]
+  RegisterFvBootOption (&gMsBootPolicyFileGuid,              L"Internal Storage", 0,          LOAD_OPTION_ACTIVE, (UINT8 *)"SSD", sizeof ("SSD"));
+
+  // Register USB Storage
   RegisterFvBootOption (&gMsBootPolicyFileGuid,              L"USB Storage",      (UINTN)-1, LOAD_OPTION_ACTIVE, (UINT8 *)"USB", sizeof ("USB"));
   RegisterFvBootOption (FixedPcdGetPtr (PcdUfpDeviveFwFile), L"FFU Mode",         (UINTN)-1, LOAD_OPTION_HIDDEN, NULL, 0);
 

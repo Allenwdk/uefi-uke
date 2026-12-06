@@ -1,5 +1,7 @@
 # Project Silicium UEFI for ARM64-Based Devices
 
+> **Xiaomi Pad 7 (`uke`, SM7675) Fork**: See [README.uke.md](README.uke.md) for Xiaomi Pad 7 build steps, ACPI/DXE overview, submodule patches, and licensing details.
+
 <!-- ![Banner](https://github.com/Project-Silicium/Mu-Silicium/blob/main/Resources/Pictures/Banner.png) -->
 
 ## Description

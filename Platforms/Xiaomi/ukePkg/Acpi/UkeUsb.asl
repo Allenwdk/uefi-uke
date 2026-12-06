@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+//
+// UkeUsb.asl
+// SM7675 Synopsys DWC3 Dual-Role USB Role Switch (URS0 -> USB0 / UFN0) for xiaomi-uke.
+// Hardware evidence (uke-cliffs7-board.dts ssusb@a600000 / dwc3@a600000):
+//   - MMIO         : 0x0A600000, size 0x00100000
+//   - dwc3 IRQ     : GIC_SPI 0x85 level-high -> GSI 0x85 + 32 = 0xA5 (165)
+//   - pwr_event IRQ: GIC_SPI 0x82 level-high -> GSI 0x82 + 32 = 0xA2 (162)
+//   - DMA          : _CCA = 0 (non-coherent DWC3 under SMMU Stage-1-off bypass; matches Qualcomm WoA URS0)
+// Self-contained SSDT (no external \_SB.PSUB or \_SB.CCST dependencies).
+// Physical note: External Type-C 5V VBUS depends on UEFI PMIC/GLINK VBUS enablement or powered hub.
+//
+DefinitionBlock ("UkeUsb.aml", "SSDT", 2, "XIAOMI", "UKEUSB", 1)
+{
+    Scope (\_SB)
+    {
+        Device (URS0)
+        {
+            Name (_HID, "PNP0CA1")
+            Name (_CID, "QCOMFFE1")
+            Name (_UID, Zero)
+            Name (_CCA, Zero)
+
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x0A600000, 0x00100000)
+            })
+
+            Method (_STA, 0, NotSerialized)
+            {
+                Return (0x0F)
+            }
+
+            //
+            // Child 0: USB Host Controller (usbxhci.inf via urssynopsys role switch)
+            //
+            Device (USB0)
+            {
+                Name (_ADR, Zero)
+                Name (_CCA, Zero)
+                Name (_S0W, 3)
+
+                Name (_CRS, ResourceTemplate ()
+                {
+                    Interrupt (ResourceConsumer, Level, ActiveHigh, Shared, ,, )
+                    {
+                        0x000000A5
+                    }
+                })
+
+                Device (RHUB)
+                {
+                    Name (_ADR, Zero)
+
+                    Device (PRT1)
+                    {
+                        Name (_ADR, One)
+
+                        Name (_UPC, Package ()
+                        {
+                            1, // Connectable
+                            9, // Type-C USB2/SS
+                            0,
+                            0
+                        })
+
+                        Name (_PLD, Package ()
+                        {
+                            Buffer ()
+                            {
+                                0x82,
+                                0x00, 0x00, 0x00,
+                                0x00, 0x00, 0x00, 0x00,
+                                0x69,
+                                0x0C,
+                                0x00, 0x00,
+                                0x00, 0x00, 0x00, 0x00,
+                                0xFF, 0xFF, 0xFF, 0xFF
+                            }
+                        })
+                    }
+                }
+
+                Method (_STA, 0, NotSerialized)
+                {
+                    Return (0x0F)
+                }
+
+                Method (_DSM, 4, Serialized)
+                {
+                    If (LEqual (Arg0, ToUUID ("CE2EE385-00E6-48CB-9F05-2EDB927C4899")))
+                    {
+                        Switch (ToInteger (Arg2))
+                        {
+                            Case (0)
+                            {
+                                If (LEqual (ToInteger (Arg1), Zero))
+                                {
+                                    Return (Buffer () { 0x1D })
+                                }
+                                Return (Buffer () { 0x01 })
+                            }
+                            Case (2)
+                            {
+                                Return (Zero)
+                            }
+                            Case (3)
+                            {
+                                Return (Zero)
+                            }
+                            Case (4)
+                            {
+                                Return (0x02)
+                            }
+                            Default
+                            {
+                                Return (Buffer () { 0x00 })
+                            }
+                        }
+                    }
+
+                    Return (Buffer () { 0x00 })
+                }
+
+                Method (PHYC, 0, Serialized)
+                {
+                    Return (Package () {})
+                }
+            }
+
+            //
+            // Child 1: USB Function / Device Controller
+            //
+            Device (UFN0)
+            {
+                Name (_ADR, One)
+                Name (_CCA, Zero)
+                Name (_S0W, 3)
+
+                Name (_CRS, ResourceTemplate ()
+                {
+                    Interrupt (ResourceConsumer, Level, ActiveHigh, Shared, ,, )
+                    {
+                        0x000000A5
+                    }
+                })
+
+                Device (RHUB)
+                {
+                    Name (_ADR, Zero)
+
+                    Device (PRT1)
+                    {
+                        Name (_ADR, One)
+
+                        Name (_UPC, Package ()
+                        {
+                            1,
+                            9,
+                            0,
+                            0
+                        })
+
+                        Name (_PLD, Package ()
+                        {
+                            Buffer ()
+                            {
+                                0x82,
+                                0x00, 0x00, 0x00,
+                                0x00, 0x00, 0x00, 0x00,
+                                0x69,
+                                0x0C,
+                                0x00, 0x00,
+                                0x00, 0x00, 0x00, 0x00,
+                                0xFF, 0xFF, 0xFF, 0xFF
+                            }
+                        })
+                    }
+                }
+
+                Method (_STA, 0, NotSerialized)
+                {
+                    Return (0x0F)
+                }
+            }
+        }
+    }
+}

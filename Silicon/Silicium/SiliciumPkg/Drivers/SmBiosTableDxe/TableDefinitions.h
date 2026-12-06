@@ -205,7 +205,7 @@ mSmBiosType3 = {
     //
     // Chassis Details
     //
-    .Type   = MiscChassisTypeUnknown,
+    .Type   = 0x20, // SMBIOS Detachable chassis
     .Height = ChassisHeightUnspecified,
 
     //
@@ -268,7 +268,9 @@ mSmBiosType4 = {
     // Processor Characteristics
     //
     .ProcessorCharacteristics = BIT2 | BIT9,
-    .Status                   = BIT0 | BIT1,
+    .Status                   = BIT6 | BIT0, // Populated (0x40) | Enabled (0x01)
+    .MaxSpeed                 = 2800,
+    .CurrentSpeed             = 2800,
 
     //
     // Processor Cache Handles

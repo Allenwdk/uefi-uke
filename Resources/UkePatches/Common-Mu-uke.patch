@@ -1,0 +1,1170 @@
+diff --git a/MsCorePkg/Library/PlatformBootManagerLib/BdsPlatform.c b/MsCorePkg/Library/PlatformBootManagerLib/BdsPlatform.c
+index e4735d5..d016226 100644
+--- a/MsCorePkg/Library/PlatformBootManagerLib/BdsPlatform.c
++++ b/MsCorePkg/Library/PlatformBootManagerLib/BdsPlatform.c
+@@ -383,6 +383,7 @@ PlatformBootManagerAfterConsole (
+       //
+       // Perform some platform specific connect sequence
+       //
++      EfiBootManagerConnectAll ();
+       ConnectSequence ();
+ 
+       break;
+@@ -445,6 +446,7 @@ PlatformBootManagerAfterConsole (
+       // Perform some platform specific connect sequence
+       //
+       // PERF_START_EX(NULL,"EventRec", NULL, AsmReadTsc(), 0x7050); // MS_CHANGE
++      EfiBootManagerConnectAll ();
+       ConnectSequence ();
+       // PERF_END_EX(NULL,"EventRec", NULL, AsmReadTsc(), 0x7051); // MS_CHANGE
+ 
+diff --git a/PcBdsPkg/MsBootPolicy/MsBootPolicy.c b/PcBdsPkg/MsBootPolicy/MsBootPolicy.c
+index 25ac988..b1ef0dd 100644
+--- a/PcBdsPkg/MsBootPolicy/MsBootPolicy.c
++++ b/PcBdsPkg/MsBootPolicy/MsBootPolicy.c
+@@ -6,6 +6,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
+ **/
+ 
+ #include "MsBootPolicy.h"
++#include "UkeUfsSnapshot.h"
+ 
+ #define USB_DRIVE_SECOND_CHANCE_DELAY_S  6
+ 
+@@ -248,12 +249,10 @@ DisplayDevicePaths (
+   for (i = 0; i < HandleCount; i++) {
+     Tmp = ConvertDevicePathToText (DevicePathFromHandle (HandleBuffer[i]), TRUE, TRUE);
+     if (Tmp != NULL) {
+-      DEBUG ((DEBUG_INFO, "%3d %s", i, Tmp));    // Output newline in different call as
++      DEBUG ((DEBUG_ERROR, "[MSBP-DP] %3d %s\n", (UINT32)i, Tmp));
+     } else {
+-      DEBUG ((DEBUG_INFO, "%3d NULL\n", i));
++      DEBUG ((DEBUG_ERROR, "[MSBP-DP] %3d (null)\n", (UINT32)i));
+     }
+-
+-    DEBUG ((DEBUG_INFO, "\n"));    // Device Paths can be longer than DEBUG limit.
+     if (Tmp != NULL) {
+       FreePool (Tmp);
+     }
+@@ -311,6 +310,1016 @@ SortHandles (
+   return;
+ }
+ 
++
++// ===================== UKE Rev22: firmware-call trace for the started OS loader =====================
++#include <Protocol/GraphicsOutput.h>
++
++STATIC EFI_BOOT_SERVICES                      mUkeBs;
++STATIC EFI_RUNTIME_SERVICES                   mUkeRt;
++STATIC EFI_TEXT_STRING                        mUkeOutStr  = NULL;
++STATIC EFI_INPUT_READ_KEY                     mUkeReadKey = NULL;
++STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL           *mUkeGop    = NULL;
++STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL_SET_MODE  mUkeSetMode = NULL;
++STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL_BLT       mUkeBlt     = NULL;
++STATIC UINT32                                 mUkeSeq     = 0;
++STATIC UINTN                                  mCntFree, mCntStall, mCntCheck, mCntKey, mCntBlt, mCntTime, mCntNext;
++STATIC EFI_GUID                               mUkeNullGuid = { 0 };
++
++#define UKE_G(g)        (((g) != NULL) ? (g) : &mUkeNullGuid)
++#define UKE_SHOW(cnt)   (((cnt) < 6) || (((cnt) & 0xFF) == 0))
++
++STATIC EFI_STATUS EFIAPI
++UkeAllocatePages (EFI_ALLOCATE_TYPE Type, EFI_MEMORY_TYPE MemoryType, UINTN Pages, EFI_PHYSICAL_ADDRESS *Memory)
++{
++  EFI_STATUS  S;
++
++  DEBUG ((DEBUG_ERROR, "[T%u] AllocPages t%u m%u n=0x%lx a=0x%lx", mUkeSeq++, (UINT32)Type, (UINT32)MemoryType, (UINT64)Pages, (Memory != NULL) ? *Memory : 0));
++  S = mUkeBs.AllocatePages (Type, MemoryType, Pages, Memory);
++  DEBUG ((DEBUG_ERROR, " -> %r 0x%lx\n", S, (Memory != NULL) ? *Memory : 0));
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeFreePages (EFI_PHYSICAL_ADDRESS Memory, UINTN Pages)
++{
++  if (UKE_SHOW (mCntFree)) {
++    DEBUG ((DEBUG_ERROR, "[T%u] FreePages 0x%lx n=0x%lx (#%lu)\n", mUkeSeq++, Memory, (UINT64)Pages, (UINT64)mCntFree));
++  }
++
++  mCntFree++;
++  return mUkeBs.FreePages (Memory, Pages);
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeGetMemoryMap (UINTN *Size, EFI_MEMORY_DESCRIPTOR *Map, UINTN *Key, UINTN *DescSize, UINT32 *DescVer)
++{
++  EFI_STATUS  S;
++
++  S = mUkeBs.GetMemoryMap (Size, Map, Key, DescSize, DescVer);
++  DEBUG ((DEBUG_ERROR, "[T%u] GetMemoryMap sz=%lu -> %r\n", mUkeSeq++, (Size != NULL) ? (UINT64)*Size : 0, S));
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeHandleProtocol (EFI_HANDLE Handle, EFI_GUID *Protocol, VOID **Interface)
++{
++  EFI_STATUS  S;
++
++  DEBUG ((DEBUG_ERROR, "[T%u] HandleProtocol %p %g", mUkeSeq++, Handle, UKE_G (Protocol)));
++  S = mUkeBs.HandleProtocol (Handle, Protocol, Interface);
++  DEBUG ((DEBUG_ERROR, " -> %r\n", S));
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeOpenProtocol (EFI_HANDLE Handle, EFI_GUID *Protocol, VOID **Interface, EFI_HANDLE Agent, EFI_HANDLE Ctrl, UINT32 Attr)
++{
++  EFI_STATUS  S;
++
++  DEBUG ((DEBUG_ERROR, "[T%u] OpenProtocol %p %g a%x", mUkeSeq++, Handle, UKE_G (Protocol), Attr));
++  S = mUkeBs.OpenProtocol (Handle, Protocol, Interface, Agent, Ctrl, Attr);
++  DEBUG ((DEBUG_ERROR, " -> %r\n", S));
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeLocateProtocol (EFI_GUID *Protocol, VOID *Registration, VOID **Interface)
++{
++  EFI_STATUS  S;
++
++  DEBUG ((DEBUG_ERROR, "[T%u] LocateProtocol %g", mUkeSeq++, UKE_G (Protocol)));
++  S = mUkeBs.LocateProtocol (Protocol, Registration, Interface);
++  DEBUG ((DEBUG_ERROR, " -> %r\n", S));
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeLocateHandleBuffer (EFI_LOCATE_SEARCH_TYPE Type, EFI_GUID *Protocol, VOID *Key, UINTN *Count, EFI_HANDLE **Buffer)
++{
++  EFI_STATUS  S;
++
++  DEBUG ((DEBUG_ERROR, "[T%u] LocateHandleBuffer t%u %g", mUkeSeq++, (UINT32)Type, UKE_G (Protocol)));
++  S = mUkeBs.LocateHandleBuffer (Type, Protocol, Key, Count, Buffer);
++  DEBUG ((DEBUG_ERROR, " -> %r n=%lu\n", S, (Count != NULL) ? (UINT64)*Count : 0));
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeLocateHandle (EFI_LOCATE_SEARCH_TYPE Type, EFI_GUID *Protocol, VOID *Key, UINTN *Size, EFI_HANDLE *Buffer)
++{
++  EFI_STATUS  S;
++
++  DEBUG ((DEBUG_ERROR, "[T%u] LocateHandle t%u %g", mUkeSeq++, (UINT32)Type, UKE_G (Protocol)));
++  S = mUkeBs.LocateHandle (Type, Protocol, Key, Size, Buffer);
++  DEBUG ((DEBUG_ERROR, " -> %r sz=%lu\n", S, (Size != NULL) ? (UINT64)*Size : 0));
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeLocateDevicePath (EFI_GUID *Protocol, EFI_DEVICE_PATH_PROTOCOL **DevicePath, EFI_HANDLE *Device)
++{
++  EFI_STATUS  S;
++
++  DEBUG ((DEBUG_ERROR, "[T%u] LocateDevicePath %g", mUkeSeq++, UKE_G (Protocol)));
++  S = mUkeBs.LocateDevicePath (Protocol, DevicePath, Device);
++  DEBUG ((DEBUG_ERROR, " -> %r\n", S));
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeSetWatchdogTimer (UINTN Timeout, UINT64 Code, UINTN DataSize, CHAR16 *Data)
++{
++  DEBUG ((DEBUG_ERROR, "[T%u] SetWatchdogTimer %lu s\n", mUkeSeq++, (UINT64)Timeout));
++  return mUkeBs.SetWatchdogTimer (Timeout, Code, DataSize, Data);
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeStall (UINTN Microseconds)
++{
++  if (UKE_SHOW (mCntStall)) {
++    DEBUG ((DEBUG_ERROR, "[T%u] Stall %lu us (#%lu)\n", mUkeSeq++, (UINT64)Microseconds, (UINT64)mCntStall));
++  }
++
++  mCntStall++;
++  return mUkeBs.Stall (Microseconds);
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeWaitForEvent (UINTN Number, EFI_EVENT *Event, UINTN *Index)
++{
++  EFI_STATUS  S;
++
++  DEBUG ((DEBUG_ERROR, "[T%u] WaitForEvent n=%lu ev0=%p (blocking...)\n", mUkeSeq++, (UINT64)Number, (Event != NULL) ? Event[0] : NULL));
++  S = mUkeBs.WaitForEvent (Number, Event, Index);
++  DEBUG ((DEBUG_ERROR, "[T%u] WaitForEvent -> %r idx=%lu\n", mUkeSeq++, S, (Index != NULL) ? (UINT64)*Index : 0));
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeCheckEvent (EFI_EVENT Event)
++{
++  EFI_STATUS  S;
++
++  S = mUkeBs.CheckEvent (Event);
++  if (UKE_SHOW (mCntCheck)) {
++    DEBUG ((DEBUG_ERROR, "[T%u] CheckEvent %p -> %r (#%lu)\n", mUkeSeq++, Event, S, (UINT64)mCntCheck));
++  }
++
++  mCntCheck++;
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeCreateEvent (UINT32 Type, EFI_TPL Tpl, EFI_EVENT_NOTIFY Fn, VOID *Ctx, EFI_EVENT *Event)
++{
++  EFI_STATUS  S;
++
++  S = mUkeBs.CreateEvent (Type, Tpl, Fn, Ctx, Event);
++  DEBUG ((DEBUG_ERROR, "[T%u] CreateEvent t=0x%x tpl=%lu -> %r\n", mUkeSeq++, Type, (UINT64)Tpl, S));
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeCreateEventEx (UINT32 Type, EFI_TPL Tpl, EFI_EVENT_NOTIFY Fn, CONST VOID *Ctx, CONST EFI_GUID *Group, EFI_EVENT *Event)
++{
++  EFI_STATUS  S;
++
++  S = mUkeBs.CreateEventEx (Type, Tpl, Fn, Ctx, Group, Event);
++  DEBUG ((DEBUG_ERROR, "[T%u] CreateEventEx t=0x%x %g -> %r\n", mUkeSeq++, Type, UKE_G ((EFI_GUID *)Group), S));
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeSetTimer (EFI_EVENT Event, EFI_TIMER_DELAY Type, UINT64 Trigger)
++{
++  DEBUG ((DEBUG_ERROR, "[T%u] SetTimer %p t%u %lu\n", mUkeSeq++, Event, (UINT32)Type, Trigger));
++  return mUkeBs.SetTimer (Event, Type, Trigger);
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeExitBootServices (EFI_HANDLE Image, UINTN MapKey)
++{
++  DEBUG ((DEBUG_ERROR, "[T%u] >>> ExitBootServices key=0x%lx <<<\n", mUkeSeq++, (UINT64)MapKey));
++  return mUkeBs.ExitBootServices (Image, MapKey);
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeLoadImage (BOOLEAN Policy, EFI_HANDLE Parent, EFI_DEVICE_PATH_PROTOCOL *Dp, VOID *Src, UINTN SrcSize, EFI_HANDLE *Image)
++{
++  EFI_STATUS  S;
++
++  DEBUG ((DEBUG_ERROR, "[T%u] LoadImage src=%p sz=%lu", mUkeSeq++, Src, (UINT64)SrcSize));
++  S = mUkeBs.LoadImage (Policy, Parent, Dp, Src, SrcSize, Image);
++  DEBUG ((DEBUG_ERROR, " -> %r\n", S));
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeConnectController (EFI_HANDLE Ctrl, EFI_HANDLE *Drv, EFI_DEVICE_PATH_PROTOCOL *Rem, BOOLEAN Recursive)
++{
++  EFI_STATUS  S;
++
++  DEBUG ((DEBUG_ERROR, "[T%u] ConnectController %p r%u", mUkeSeq++, Ctrl, (UINT32)Recursive));
++  S = mUkeBs.ConnectController (Ctrl, Drv, Rem, Recursive);
++  DEBUG ((DEBUG_ERROR, " -> %r\n", S));
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeInstallProtocolInterface (EFI_HANDLE *Handle, EFI_GUID *Protocol, EFI_INTERFACE_TYPE Type, VOID *Interface)
++{
++  EFI_STATUS  S;
++
++  S = mUkeBs.InstallProtocolInterface (Handle, Protocol, Type, Interface);
++  DEBUG ((DEBUG_ERROR, "[T%u] InstallProtocol %g -> %r\n", mUkeSeq++, UKE_G (Protocol), S));
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeExit (EFI_HANDLE Image, EFI_STATUS ExitStatus, UINTN DataSize, CHAR16 *Data)
++{
++  DEBUG ((DEBUG_ERROR, "[T%u] Exit status=%r data=%s\n", mUkeSeq++, ExitStatus, (Data != NULL) ? Data : L""));
++  return mUkeBs.Exit (Image, ExitStatus, DataSize, Data);
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeGetVariable (CHAR16 *Name, EFI_GUID *Guid, UINT32 *Attr, UINTN *Size, VOID *Data)
++{
++  EFI_STATUS  S;
++
++  S = mUkeRt.GetVariable (Name, Guid, Attr, Size, Data);
++  DEBUG ((DEBUG_ERROR, "[T%u] GetVariable %s -> %r\n", mUkeSeq++, (Name != NULL) ? Name : L"?", S));
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeSetVariable (CHAR16 *Name, EFI_GUID *Guid, UINT32 Attr, UINTN Size, VOID *Data)
++{
++  EFI_STATUS  S;
++
++  S = mUkeRt.SetVariable (Name, Guid, Attr, Size, Data);
++  DEBUG ((DEBUG_ERROR, "[T%u] SetVariable %s sz=%lu -> %r\n", mUkeSeq++, (Name != NULL) ? Name : L"?", (UINT64)Size, S));
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeGetNextVariableName (UINTN *Size, CHAR16 *Name, EFI_GUID *Guid)
++{
++  EFI_STATUS  S;
++
++  S = mUkeRt.GetNextVariableName (Size, Name, Guid);
++  if (UKE_SHOW (mCntNext)) {
++    DEBUG ((DEBUG_ERROR, "[T%u] GetNextVariableName -> %r (#%lu)\n", mUkeSeq++, S, (UINT64)mCntNext));
++  }
++
++  mCntNext++;
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeGetTime (EFI_TIME *Time, EFI_TIME_CAPABILITIES *Caps)
++{
++  EFI_STATUS  S;
++
++  S = mUkeRt.GetTime (Time, Caps);
++  if (UKE_SHOW (mCntTime)) {
++    DEBUG ((DEBUG_ERROR, "[T%u] GetTime -> %r (#%lu)\n", mUkeSeq++, S, (UINT64)mCntTime));
++  }
++
++  mCntTime++;
++  return S;
++}
++
++STATIC VOID EFIAPI
++UkeResetSystem (EFI_RESET_TYPE Type, EFI_STATUS ResetStatus, UINTN DataSize, VOID *Data)
++{
++  DEBUG ((DEBUG_ERROR, "[T%u] >>> ResetSystem type=%u status=%r <<<\n", mUkeSeq++, (UINT32)Type, ResetStatus));
++  mUkeRt.ResetSystem (Type, ResetStatus, DataSize, Data);
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeOutputString (EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, CHAR16 *String)
++{
++  DEBUG ((DEBUG_ERROR, "[TXT] %s\n", (String != NULL) ? String : L""));
++  return mUkeOutStr (This, String);
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeReadKeyStroke (EFI_SIMPLE_TEXT_INPUT_PROTOCOL *This, EFI_INPUT_KEY *Key)
++{
++  EFI_STATUS  S;
++
++  S = mUkeReadKey (This, Key);
++  if (UKE_SHOW (mCntKey)) {
++    DEBUG ((DEBUG_ERROR, "[T%u] ConIn.ReadKeyStroke -> %r (#%lu)\n", mUkeSeq++, S, (UINT64)mCntKey));
++  }
++
++  mCntKey++;
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeGopSetMode (EFI_GRAPHICS_OUTPUT_PROTOCOL *This, UINT32 Mode)
++{
++  EFI_STATUS  S;
++
++  S = mUkeSetMode (This, Mode);
++  DEBUG ((DEBUG_ERROR, "[T%u] GOP.SetMode %u -> %r\n", mUkeSeq++, Mode, S));
++  return S;
++}
++
++STATIC EFI_STATUS EFIAPI
++UkeGopBlt (
++  EFI_GRAPHICS_OUTPUT_PROTOCOL       *This,
++  EFI_GRAPHICS_OUTPUT_BLT_PIXEL      *Buf,
++  EFI_GRAPHICS_OUTPUT_BLT_OPERATION  Op,
++  UINTN                              Sx,
++  UINTN                              Sy,
++  UINTN                              Dx,
++  UINTN                              Dy,
++  UINTN                              W,
++  UINTN                              H,
++  UINTN                              Delta
++  )
++{
++  if (UKE_SHOW (mCntBlt)) {
++    DEBUG ((DEBUG_ERROR, "[T%u] GOP.Blt op%u %lux%lu @%lu,%lu (#%lu)\n", mUkeSeq++, (UINT32)Op, (UINT64)W, (UINT64)H, (UINT64)Dx, (UINT64)Dy, (UINT64)mCntBlt));
++  }
++
++  mCntBlt++;
++  return mUkeBlt (This, Buf, Op, Sx, Sy, Dx, Dy, W, H, Delta);
++}
++
++STATIC VOID
++UkeHookInstall (VOID)
++{
++  CopyMem (&mUkeBs, gBS, sizeof (mUkeBs));
++  CopyMem (&mUkeRt, gRT, sizeof (mUkeRt));
++
++  gBS->AllocatePages            = UkeAllocatePages;
++  gBS->FreePages                = UkeFreePages;
++  gBS->GetMemoryMap             = UkeGetMemoryMap;
++  gBS->HandleProtocol           = UkeHandleProtocol;
++  gBS->OpenProtocol             = UkeOpenProtocol;
++  gBS->LocateProtocol           = UkeLocateProtocol;
++  gBS->LocateHandleBuffer       = UkeLocateHandleBuffer;
++  gBS->LocateHandle             = UkeLocateHandle;
++  gBS->LocateDevicePath         = UkeLocateDevicePath;
++  gBS->SetWatchdogTimer         = UkeSetWatchdogTimer;
++  gBS->Stall                    = UkeStall;
++  gBS->WaitForEvent             = UkeWaitForEvent;
++  gBS->CheckEvent               = UkeCheckEvent;
++  gBS->CreateEvent              = UkeCreateEvent;
++  gBS->CreateEventEx            = UkeCreateEventEx;
++  gBS->SetTimer                 = UkeSetTimer;
++  gBS->ExitBootServices         = UkeExitBootServices;
++  gBS->LoadImage                = UkeLoadImage;
++  gBS->ConnectController        = UkeConnectController;
++  gBS->InstallProtocolInterface = UkeInstallProtocolInterface;
++  gBS->Exit                     = UkeExit;
++  gBS->Hdr.CRC32                = 0;
++  mUkeBs.CalculateCrc32 ((UINT8 *)gBS, gBS->Hdr.HeaderSize, &gBS->Hdr.CRC32);
++
++  gRT->GetVariable         = UkeGetVariable;
++  gRT->SetVariable         = UkeSetVariable;
++  gRT->GetNextVariableName = UkeGetNextVariableName;
++  gRT->GetTime             = UkeGetTime;
++  gRT->ResetSystem         = UkeResetSystem;
++  gRT->Hdr.CRC32           = 0;
++  mUkeBs.CalculateCrc32 ((UINT8 *)gRT, gRT->Hdr.HeaderSize, &gRT->Hdr.CRC32);
++
++  if (gST->ConOut != NULL) {
++    mUkeOutStr                 = gST->ConOut->OutputString;
++    gST->ConOut->OutputString  = UkeOutputString;
++  }
++
++  if (gST->ConIn != NULL) {
++    mUkeReadKey                 = gST->ConIn->ReadKeyStroke;
++    gST->ConIn->ReadKeyStroke   = UkeReadKeyStroke;
++  }
++
++  if (!EFI_ERROR (mUkeBs.LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&mUkeGop)) && (mUkeGop != NULL)) {
++    mUkeSetMode      = mUkeGop->SetMode;
++    mUkeBlt          = mUkeGop->Blt;
++    mUkeGop->SetMode = UkeGopSetMode;
++    mUkeGop->Blt     = UkeGopBlt;
++    DEBUG ((
++      DEBUG_ERROR,
++      "[UKE] GOP mode %u/%u fb=0x%lx size=0x%lx\n",
++      mUkeGop->Mode->Mode,
++      mUkeGop->Mode->MaxMode,
++      mUkeGop->Mode->FrameBufferBase,
++      (UINT64)mUkeGop->Mode->FrameBufferSize
++      ));
++  }
++
++  DEBUG ((DEBUG_ERROR, "[UKE] Rev22 trace hooks installed (ConIn=%p ConOut=%p)\n", gST->ConIn, gST->ConOut));
++}
++
++STATIC VOID
++UkeHookRemove (VOID)
++{
++  CopyMem (gBS, &mUkeBs, sizeof (mUkeBs));
++  CopyMem (gRT, &mUkeRt, sizeof (mUkeRt));
++  if ((gST->ConOut != NULL) && (mUkeOutStr != NULL)) {
++    gST->ConOut->OutputString = mUkeOutStr;
++  }
++
++  if ((gST->ConIn != NULL) && (mUkeReadKey != NULL)) {
++    gST->ConIn->ReadKeyStroke = mUkeReadKey;
++  }
++
++  if (mUkeGop != NULL) {
++    mUkeGop->SetMode = mUkeSetMode;
++    mUkeGop->Blt     = mUkeBlt;
++  }
++
++  DEBUG ((DEBUG_ERROR, "[UKE] trace hooks removed\n"));
++}
++// =====================================================================================================
++
++#define UKE_MAX_FS  32
++#define UKE_TRACE   0   // Rev25: firmware-call trace disabled (gRT hooks break after SetVirtualAddressMap)
++
++STATIC
++EFI_FILE_PROTOCOL *
++UkeOpenAny (
++  IN EFI_FILE_PROTOCOL  *Root,
++  IN CHAR16             **Names,
++  IN UINTN              Count
++  )
++{
++  EFI_FILE_PROTOCOL  *File;
++  UINTN              n;
++
++  for (n = 0; n < Count; n++) {
++    File = NULL;
++    if (!EFI_ERROR (Root->Open (Root, &File, Names[n], EFI_FILE_MODE_READ, 0)) && (File != NULL)) {
++      return File;
++    }
++  }
++
++  return NULL;
++}
++
++STATIC
++EFI_STATUS
++UkeProbeAndBootPartitions (
++  IN EFI_HANDLE  *Handles,
++  IN UINTN       HandleCount
++  )
++{
++  STATIC CHAR16  *BootNames[] = {
++    L"\\EFI\\BOOT\\BOOTAA64.EFI", L"\\efi\\boot\\bootaa64.efi", L"\\EFI\\Boot\\bootaa64.efi"
++  };
++  STATIC CHAR16  *BcdNames[] = {
++    L"\\EFI\\Microsoft\\Boot\\BCD", L"\\efi\\microsoft\\boot\\bcd", L"\\EFI\\MICROSOFT\\BOOT\\BCD"
++  };
++  EFI_STATUS                       Status;
++  UINTN                            i;
++  UINTN                            Pass;
++  UINTN                            Best;
++  UINT64                           BestScore;
++  UINT64                           Score[UKE_MAX_FS];
++  UINT64                           Size[UKE_MAX_FS];
++  BOOLEAN                          HasBcd[UKE_MAX_FS];
++  BOOLEAN                          HasWim[UKE_MAX_FS];
++  BOOLEAN                          Tried[UKE_MAX_FS];
++  UINTN                            Count;
++  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs;
++  EFI_FILE_PROTOCOL                *Root;
++  EFI_FILE_PROTOCOL                *File;
++  EFI_DEVICE_PATH_PROTOCOL         *FileDp;
++  CHAR16                           *DpStr;
++  EFI_HANDLE                       Image;
++  UINT8                            Buf[512];
++  UINTN                            BufSize;
++  EFI_FILE_INFO                    *Info;
++
++  Count = (HandleCount > UKE_MAX_FS) ? UKE_MAX_FS : HandleCount;
++  DEBUG ((DEBUG_INFO, "\n=== UKE BOOT PROBE (Rev39 preboot UFS snapshot, error-only) : %u volumes ===\n", (UINT32)Count));
++
++  for (i = 0; i < Count; i++) {
++    Score[i]  = 0;
++    Size[i]   = 0;
++    HasBcd[i] = FALSE;
++    HasWim[i] = FALSE;
++    Tried[i]  = FALSE;
++
++    DpStr = ConvertDevicePathToText (DevicePathFromHandle (Handles[i]), TRUE, TRUE);
++
++    if (EFI_ERROR (gBS->HandleProtocol (Handles[i], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) ||
++        EFI_ERROR (Fs->OpenVolume (Fs, &Root)))
++    {
++      DEBUG ((DEBUG_ERROR, "[FS%u] open failed  %s\n", (UINT32)i, (DpStr != NULL) ? DpStr : L"?"));
++      if (DpStr != NULL) {
++        FreePool (DpStr);
++      }
++
++      continue;
++    }
++
++    File = UkeOpenAny (Root, BootNames, ARRAY_SIZE (BootNames));
++    if (File != NULL) {
++      BufSize = sizeof (Buf);
++      if (!EFI_ERROR (File->GetInfo (File, &gEfiFileInfoGuid, &BufSize, Buf))) {
++        Size[i] = ((EFI_FILE_INFO *)Buf)->FileSize;
++      }
++
++      File->Close (File);
++    }
++
++    File = UkeOpenAny (Root, BcdNames, ARRAY_SIZE (BcdNames));
++    if (File != NULL) {
++      HasBcd[i] = TRUE;
++      File->Close (File);
++    }
++
++    File = NULL;
++    Status = Root->Open (Root, &File, L"\\sources\\boot.wim", EFI_FILE_MODE_READ, 0);
++    if (!EFI_ERROR (Status) && File != NULL) {
++      BufSize = sizeof (Buf);
++      if (!EFI_ERROR (File->GetInfo (File, &gEfiFileInfoGuid, &BufSize, Buf))) {
++        HasWim[i] = ((EFI_FILE_INFO *)Buf)->FileSize > 0;
++      }
++      File->Close (File);
++    }
++
++    if (Size[i] != 0) {
++      // Prefer volumes with a BCD store, then the larger loader (real bootmgr ~3 MB, PoC 20 KB).
++      Score[i] = (HasBcd[i] ? (1ULL << 40) : 0) + Size[i];
++      if (HasBcd[i] && HasWim[i]) {
++        Score[i] += (1ULL << 42);
++      }
++      if (IsDevicePathUSB (DevicePathFromHandle (Handles[i]))) {
++        // Rev25: external USB media (WinPE) wins over internal volumes
++        Score[i] += (1ULL << 41);
++      }
++    }
++
++    DEBUG ((
++      DEBUG_INFO,
++      "[FS%u]%a BOOTAA64=%lu BCD=%a WIM=%a  %s\n",
++      (UINT32)i,
++      IsDevicePathUSB (DevicePathFromHandle (Handles[i])) ? " USB" : "",
++      Size[i],
++      HasBcd[i] ? "yes" : "no",
++      HasWim[i] ? "yes" : "no",
++      (DpStr != NULL) ? DpStr : L"?"
++      ));
++
++    if (Size[i] == 0) {
++      // Show what is actually on the volume
++      DEBUG ((DEBUG_INFO, "      root: "));
++      for (Pass = 0; Pass < 6; Pass++) {
++        BufSize = sizeof (Buf);
++        if (EFI_ERROR (Root->Read (Root, &BufSize, Buf)) || (BufSize == 0)) {
++          break;
++        }
++
++        Info = (EFI_FILE_INFO *)Buf;
++        DEBUG ((DEBUG_INFO, "%s%a ", Info->FileName, (Info->Attribute & EFI_FILE_DIRECTORY) ? "/" : ""));
++      }
++
++      DEBUG ((DEBUG_INFO, "\n"));
++    }
++
++    Root->Close (Root);
++    if (DpStr != NULL) {
++      FreePool (DpStr);
++    }
++  }
++
++  DEBUG ((DEBUG_INFO, "[UKE] probe table complete, booting best candidate now...\n"));
++
++  for (Pass = 0; Pass < Count; Pass++) {
++    Best      = Count;
++    BestScore = 0;
++    for (i = 0; i < Count; i++) {
++      if (!Tried[i] && (Score[i] > BestScore)) {
++        BestScore = Score[i];
++        Best      = i;
++      }
++    }
++
++    if (Best == Count) {
++      break;
++    }
++
++    Tried[Best] = TRUE;
++    FileDp      = FileDevicePath (Handles[Best], BootNames[0]);
++    Image       = NULL;
++#if 0
++    {
++      EFI_STATUS SnapshotStatus;
++      SnapshotStatus = UkeSavePrebootUfsSnapshot (Handles[Best]);
++      if (EFI_ERROR (SnapshotStatus) && (SnapshotStatus != EFI_NOT_FOUND) &&
++          (SnapshotStatus != EFI_ALREADY_STARTED)) {
++        DEBUG ((DEBUG_ERROR, "[UKE39] preboot UFS snapshot failed: %r\n", SnapshotStatus));
++      }
++    }
++#endif
++    Status      = gBS->LoadImage (TRUE, gImageHandle, FileDp, NULL, 0, &Image);
++    DEBUG ((
++      (EFI_ERROR (Status) ? DEBUG_ERROR : DEBUG_INFO),
++      "[UKE] try FS%u (BOOTAA64=%lu BCD=%a): LoadImage=%r\n",
++      (UINT32)Best,
++      Size[Best],
++      HasBcd[Best] ? "yes" : "no",
++      Status
++      ));
++    if (FileDp != NULL) {
++      FreePool (FileDp);
++    }
++
++    if (EFI_ERROR (Status)) {
++      if ((Status == EFI_SECURITY_VIOLATION) && (Image != NULL)) {
++        gBS->UnloadImage (Image);
++      }
++
++      continue;
++    }
++
++    DEBUG ((DEBUG_INFO, "[UKE] >>> StartImage FS%u <<<\n", (UINT32)Best));
++    if (UKE_TRACE) {
++      UkeHookInstall ();
++    }
++
++    Status = gBS->StartImage (Image, NULL, NULL);
++    if (UKE_TRACE) {
++      UkeHookRemove ();
++    }
++    DEBUG (((EFI_ERROR (Status) ? DEBUG_ERROR : DEBUG_INFO), "[UKE] FS%u StartImage returned %r\n", (UINT32)Best, Status));
++    if (!EFI_ERROR (Status)) {
++      return Status;
++    }
++  }
++
++  DEBUG ((DEBUG_ERROR, "=== UKE BOOT PROBE: no candidate started ===\n"));
++  return EFI_NOT_FOUND;
++}
++
++// Rev26b: Boot Services diagnostics only; no role changes or PMIC writes.
++#include <Protocol/Usb2HostController.h>
++#include <Protocol/PciIo.h>
++#include <Protocol/BlockIo.h>
++
++// GUIDs recovered from the stock UsbInit/UsbPwrCtrl binaries, not ABI guesses.
++STATIC EFI_GUID mUkeUsbConfig = { 0xe722b03f, 0xb250, 0x42ce, {0x8e, 0xbd, 0x5b, 0xd5, 0x18, 0x12, 0xd0, 0x37} };
++STATIC EFI_GUID mUkeUsbPower  = { 0xe07df17e, 0xe79e, 0x4150, {0x93, 0x78, 0x50, 0x62, 0x3a, 0x14, 0x99, 0x4a} };
++STATIC EFI_GUID mUkeUsbInit = { 0x2da15ac7, 0x4909, 0x4c4c, {0xb8, 0xc3, 0xa7, 0x42, 0x19, 0x5e, 0xa4, 0x6e} };
++STATIC EFI_GUID mUkeUsbFn     = { 0x32d2963a, 0xfe5d, 0x4f30, {0xb6, 0x33, 0x6e, 0x5d, 0xc5, 0x58, 0x03, 0xcc} };
++
++STATIC VOID
++UkeUsbDiagProtocol (IN CHAR8 *Name, IN EFI_GUID *Guid, IN BOOLEAN Detail)
++{
++  EFI_HANDLE *Handles = NULL;
++  UINTN Count = 0;
++  EFI_STATUS Status;
++  UINTN I;
++
++  Status = gBS->LocateHandleBuffer (ByProtocol, Guid, NULL, &Count, &Handles);
++  DEBUG ((DEBUG_ERROR, "[USB33] %a count=%u status=%r\n", Name, (UINT32)Count, Status));
++  if (EFI_ERROR (Status)) {
++    return;
++  }
++
++  for (I = 0; Detail && I < Count && I < 8; I++) {
++    EFI_DEVICE_PATH_PROTOCOL *Path = DevicePathFromHandle (Handles[I]);
++    CHAR16 *Text = (Path != NULL) ? ConvertDevicePathToText (Path, FALSE, FALSE) : NULL;
++    DEBUG ((DEBUG_ERROR, "[USB33] %a[%u] h=%p path=%s\n", Name, (UINT32)I, Handles[I], Text != NULL ? Text : L"<none>"));
++    if (Text != NULL) {
++      FreePool (Text);
++    }
++
++    if (Guid == &mUkeUsbConfig) {
++      VOID *Config = NULL;
++      Status = gBS->HandleProtocol (Handles[I], Guid, &Config);
++      if (!EFI_ERROR (Status) && Config != NULL) {
++        UINT32 Core = 0;
++        UINT32 Mode = 0;
++        // Metadata consumed by stock xHCI Supported (0x14F8/0x1504).
++        CopyMem (&Core, (UINT8 *)Config + 0x88, sizeof (Core));
++        CopyMem (&Mode, (UINT8 *)Config + 0x8C, sizeof (Mode));
++        DEBUG ((DEBUG_ERROR, "[USB33] Config[%u] core=%u actual-mode=%x (1=Host,4=Device)\n", (UINT32)I, Core, Mode));
++      }
++    }
++
++    if (Guid == &gEfiUsb2HcProtocolGuid) {
++      EFI_USB2_HC_PROTOCOL *Hc = NULL;
++      UINT8 Speed = 0;
++      UINT8 Ports = 0;
++      UINT8 Cap64 = 0;
++      EFI_USB_HC_STATE State = EfiUsbHcStateHalt;
++      UINT8 Port;
++
++      Status = gBS->HandleProtocol (Handles[I], Guid, (VOID **)&Hc);
++      if (EFI_ERROR (Status) || Hc == NULL) {
++        DEBUG ((DEBUG_ERROR, "[USB33] HC interface status=%r\n", Status));
++        continue;
++      }
++      DEBUG ((DEBUG_ERROR, "[USB33] HC query capability/state\n"));
++      Status = Hc->GetCapability (Hc, &Speed, &Ports, &Cap64);
++      DEBUG ((DEBUG_ERROR, "[USB33] HC capability=%r speed=%u ports=%u addr64=%u\n", Status, Speed, Ports, Cap64));
++      if (EFI_ERROR (Status)) {
++        continue;
++      }
++      Status = Hc->GetState (Hc, &State);
++      DEBUG ((DEBUG_ERROR, "[USB33] HC state=%r value=%u\n", Status, (UINT32)State));
++      for (Port = 0; Port < Ports && Port < 8; Port++) {
++        EFI_USB_PORT_STATUS Ps = { 0, 0 };
++        DEBUG ((DEBUG_ERROR, "[USB33] HC query port=%u\n", Port));
++        Status = Hc->GetRootHubPortStatus (Hc, Port, &Ps);
++        DEBUG ((DEBUG_ERROR, "[USB33] port=%u query=%r status=%04x change=%04x conn=%u powerflag=%u\n", Port, Status, Ps.PortStatus, Ps.PortChangeStatus,
++          (Ps.PortStatus & USB_PORT_STAT_CONNECTION) != 0, (Ps.PortStatus & USB_PORT_STAT_POWER) != 0));
++      }
++    }
++  }
++  if (Detail && Count > 8) {
++    DEBUG ((DEBUG_ERROR, "[USB33] %a paths limited to first 8\n", Name));
++  }
++  FreePool (Handles);
++}
++
++STATIC VOID
++UkeUsbDiagSnapshot (IN CHAR8 *Stage, IN BOOLEAN Detail)
++{
++  DEBUG ((DEBUG_ERROR, "[USB33] === %a ===\n", Stage));
++  UkeUsbDiagProtocol ("QcomConfig", &mUkeUsbConfig, Detail);
++  UkeUsbDiagProtocol ("QcomPower", &mUkeUsbPower, FALSE);
++  UkeUsbDiagProtocol ("UsbInit", &mUkeUsbInit, FALSE);
++  UkeUsbDiagProtocol ("UsbFn", &mUkeUsbFn, FALSE);
++  UkeUsbDiagProtocol ("PciIo", &gEfiPciIoProtocolGuid, Detail);
++  // xHCI exposes the standard Usb2Hc protocol for both USB2 and USB3 devices.
++  UkeUsbDiagProtocol ("Usb2Hc", &gEfiUsb2HcProtocolGuid, Detail);
++  UkeUsbDiagProtocol ("UsbIo", &gEfiUsbIoProtocolGuid, Detail);
++  UkeUsbDiagProtocol ("BlockIo", &gEfiBlockIoProtocolGuid, FALSE);
++  UkeUsbDiagProtocol ("FileSystem", &gEfiSimpleFileSystemProtocolGuid, FALSE);
++  DEBUG ((DEBUG_ERROR, "[USB33] powerflag is controller status, NOT measured VBUS voltage\n"));
++}
++
++// ABI verified against stock UsbInitDxe 0x1748/0x143c/0x14d4/0x15b0.
++typedef struct {
++  UINT8 Core;
++  UINT8 Reserved[3];
++  UINT32 Modes;
++} UKE_USB_CORE_INFO;
++typedef struct _UKE_USB_INIT UKE_USB_INIT;
++struct _UKE_USB_INIT {
++  UINT64 Revision;
++  EFI_STATUS (EFIAPI *QueryCoreCount)(UKE_USB_INIT *This, UINT8 *Count);
++  EFI_STATUS (EFIAPI *QueryCoreInfo)(UKE_USB_INIT *This, UKE_USB_CORE_INFO *Requested, UKE_USB_CORE_INFO *Supported);
++  EFI_STATUS (EFIAPI *StartController)(UKE_USB_INIT *This, UINT8 Core, UINT32 Mode);
++  EFI_STATUS (EFIAPI *StopController)(UKE_USB_INIT *This, UINT8 Core, UINT32 Mode);
++};
++STATIC_ASSERT (OFFSET_OF (UKE_USB_CORE_INFO, Modes) == 4, "UsbInit core info ABI");
++STATIC_ASSERT (OFFSET_OF (UKE_USB_INIT, StartController) == 0x18, "UsbInit start ABI");
++
++// Read-only fields verified in stock UsbConfigDxe; only matching loaded FV file.
++STATIC UINT8 *
++UkeUsbRoleState (IN CHAR8 *Stage)
++{
++  STATIC EFI_GUID DriverGuid = { 0xcd823a4d, 0x7dec, 0x4531, {0xae, 0x5d, 0x41, 0x34, 0xfa, 0x41, 0x27, 0xb8} };
++  UINT8 *ForceFlag = NULL;
++  EFI_HANDLE *Handles = NULL;
++  UINTN Count = 0;
++  UINTN I;
++  EFI_STATUS Status;
++  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiLoadedImageProtocolGuid, NULL, &Count, &Handles);
++  if (EFI_ERROR (Status)) {
++    return NULL;
++  }
++  for (I = 0; I < Count; I++) {
++    EFI_LOADED_IMAGE_PROTOCOL *Loaded = NULL;
++    EFI_DEVICE_PATH_PROTOCOL *Node;
++    Status = gBS->HandleProtocol (Handles[I], &gEfiLoadedImageProtocolGuid, (VOID **)&Loaded);
++    if (EFI_ERROR (Status) || Loaded == NULL || Loaded->FilePath == NULL) {
++      continue;
++    }
++    for (Node = Loaded->FilePath; !IsDevicePathEnd (Node); Node = NextDevicePathNode (Node)) {
++      if (DevicePathType (Node) == MEDIA_DEVICE_PATH && DevicePathSubType (Node) == MEDIA_PIWG_FW_FILE_DP &&
++          DevicePathNodeLength (Node) == sizeof (MEDIA_FW_VOL_FILEPATH_DEVICE_PATH)) {
++        EFI_GUID FileGuid;
++        CopyMem (&FileGuid, &((MEDIA_FW_VOL_FILEPATH_DEVICE_PATH *)Node)->FvFileName, sizeof (FileGuid));
++        if (CompareGuid (&FileGuid, &DriverGuid) && Loaded->ImageBase != NULL && Loaded->ImageSize >= 0x148BC) {
++          UINT8 *Base = Loaded->ImageBase;
++          UINT64 Revision = 0;
++          UINT32 Mode = 0;
++          UINT32 ForcedMode = 0;
++          CopyMem (&Revision, Base + 0x14218, sizeof (Revision));
++          if (Revision != 0x20001) {
++            DEBUG ((DEBUG_ERROR, "[USB33] %a driver-layout mismatch\n", Stage));
++            break;
++          }
++          ForceFlag = Base + 0x14520;
++          CopyMem (&Mode, Base + 0x144AC, sizeof (Mode));
++          CopyMem (&ForcedMode, Base + 0x14524, sizeof (ForcedMode));
++          DEBUG ((DEBUG_ERROR, "[USB33] %a core0 mode=%x force=%u forced-mode=%x auto=%u\n", Stage, Mode, *(Base + 0x14520), ForcedMode, *(Base + 0x148BB)));
++          break;
++        }
++      }
++    }
++  }
++  FreePool (Handles);
++  return ForceFlag;
++}
++
++STATIC VOID
++UkeUsbStartHost (VOID)
++{
++  UKE_USB_INIT *Init = NULL;
++  UKE_USB_CORE_INFO Requested = { 0, { 0, 0, 0 }, 0 };
++  UKE_USB_CORE_INFO Supported = { 0, { 0, 0, 0 }, 0 };
++  EFI_STATUS Status;
++  UINT8 Count = 0;
++
++  Status = gBS->LocateProtocol (&mUkeUsbInit, NULL, (VOID **)&Init);
++  if (EFI_ERROR (Status) || Init == NULL) {
++    DEBUG ((DEBUG_ERROR, "[USB33] UsbInit unavailable: %r\n", Status));
++    return;
++  }
++  DEBUG ((DEBUG_ERROR, "[USB33] UsbInit revision=%lx\n", Init->Revision));
++  if (Init->Revision != 0x10000 || Init->QueryCoreCount == NULL || Init->QueryCoreInfo == NULL || Init->StartController == NULL) {
++    DEBUG ((DEBUG_ERROR, "[USB33] ABI mismatch; no call\n"));
++    return;
++  }
++  {
++    EFI_GUID PortGuid = { 0x882f8c2b, 0x9646, 0x435f, {0x8d, 0xe5, 0xf2, 0x08, 0xff, 0x80, 0xc1, 0xbd} };
++    UINT8 PortConfig = 0;
++    UINTN PortSize = sizeof (PortConfig);
++    Status = gRT->GetVariable (L"UsbConfigPrimaryPort", &PortGuid, NULL, &PortSize, &PortConfig);
++    DEBUG ((DEBUG_ERROR, "[USB33] UsbConfigPrimaryPort=%u size=%u status=%r\n", PortConfig, (UINT32)PortSize, Status));
++  }
++  DEBUG ((DEBUG_ERROR, "[USB33] querying core count\n"));
++  Status = Init->QueryCoreCount (Init, &Count);
++  DEBUG ((DEBUG_ERROR, "[USB33] core-count status=%r count=%u\n", Status, Count));
++  if (EFI_ERROR (Status) || Count == 0) {
++    return;
++  }
++  Status = Init->QueryCoreInfo (Init, &Requested, &Supported);
++  DEBUG ((DEBUG_ERROR, "[USB33] core-info status=%r core=%u modes=%x\n", Status, Supported.Core, Supported.Modes));
++  // Stock wrapper bit 0 (1) -> config 0x08 -> internal 1, accepted by stock xHCI.
++  if (EFI_ERROR (Status) || Supported.Core != 0 || (Supported.Modes & 1) == 0) {
++    DEBUG ((DEBUG_ERROR, "[USB33] core0 Host unsupported; no start\n"));
++    return;
++  }
++  DEBUG ((DEBUG_ERROR, "[USB33] starting core0 Host via stock UsbInit\n"));
++  {
++    volatile UINT8 *ForceFlag = UkeUsbRoleState ("before-StartController");
++    UINT8 SavedForce = 0;
++    UINT32 ForcedMode = 0;
++    BOOLEAN Override = FALSE;
++    if (ForceFlag != NULL) {
++      CopyMem (&ForcedMode, (UINT8 *)ForceFlag + 4, sizeof (ForcedMode));
++      SavedForce = *ForceFlag;
++      Override = (SavedForce == 1 && ForcedMode == 4);
++    }
++    if (Override) {
++      DEBUG ((DEBUG_ERROR, "[USB33] temporary Device-force override for explicit Host request\n"));
++      *ForceFlag = 0;
++    }
++    Status = Init->StartController (Init, 0, 1);
++    if (Override) {
++      *ForceFlag = SavedForce;
++      DEBUG ((DEBUG_ERROR, "[USB33] original force setting restored\n"));
++    }
++  }
++  UkeUsbRoleState ("immediate-after-StartController");
++  DEBUG ((DEBUG_ERROR, "[USB33] StartController(core0,Host) returned %r\n", Status));
++}
++
++STATIC VOID
++UkeUsbActivateHost (VOID)
++{
++  EFI_HANDLE *Handles = NULL;
++  UINTN Count = 0;
++  UINTN I;
++  EFI_STATUS Status;
++  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiUsb2HcProtocolGuid, NULL, &Count, &Handles);
++  DEBUG ((DEBUG_ERROR, "[USB33] activate HC count=%u locate=%r\n", (UINT32)Count, Status));
++  if (EFI_ERROR (Status)) {
++    return;
++  }
++  for (I = 0; I < Count && I < 8; I++) {
++    EFI_USB2_HC_PROTOCOL *Hc = NULL;
++    EFI_USB_HC_STATE State = EfiUsbHcStateHalt;
++    UINT8 Speed = 0;
++    UINT8 Ports = 0;
++    UINT8 Cap64 = 0;
++    UINT8 Port;
++    Status = gBS->HandleProtocol (Handles[I], &gEfiUsb2HcProtocolGuid, (VOID **)&Hc);
++    if (EFI_ERROR (Status) || Hc == NULL) {
++      continue;
++    }
++    Status = Hc->GetState (Hc, &State);
++    DEBUG ((DEBUG_ERROR, "[USB33] HC[%u] before state=%u query=%r\n", (UINT32)I, (UINT32)State, Status));
++    if (EFI_ERROR (Status)) {
++      continue;
++    }
++    DEBUG ((DEBUG_ERROR, "[USB33] HC[%u] request Operational\n", (UINT32)I));
++    Status = Hc->SetState (Hc, EfiUsbHcStateOperational);
++    DEBUG ((DEBUG_ERROR, "[USB33] SetState(Operational)=%r\n", Status));
++    if (EFI_ERROR (Status)) {
++      continue;
++    }
++    Status = Hc->GetState (Hc, &State);
++    DEBUG ((DEBUG_ERROR, "[USB33] HC state after=%u query=%r\n", (UINT32)State, Status));
++    if (EFI_ERROR (Status) || State != EfiUsbHcStateOperational) {
++      continue;
++    }
++    Status = Hc->GetCapability (Hc, &Speed, &Ports, &Cap64);
++    if (EFI_ERROR (Status)) {
++      continue;
++    }
++    for (Port = 0; Port < Ports && Port < 8; Port++) {
++      EFI_USB_PORT_STATUS Ps = { 0, 0 };
++      Status = Hc->GetRootHubPortStatus (Hc, Port, &Ps);
++      DEBUG ((DEBUG_ERROR, "[USB33] port=%u before=%04x query=%r\n", Port, Ps.PortStatus, Status));
++      if (EFI_ERROR (Status) || (Ps.PortStatus & USB_PORT_STAT_OVERCURRENT) != 0) {
++        continue;
++      }
++      DEBUG ((DEBUG_ERROR, "[USB33] request port=%u Power\n", Port));
++      Status = Hc->SetRootHubPortFeature (Hc, Port, EfiUsbPortPower);
++      DEBUG ((DEBUG_ERROR, "[USB33] port=%u SetPower=%r\n", Port, Status));
++    }
++    Status = gBS->ConnectController (Handles[I], NULL, NULL, TRUE);
++    DEBUG ((DEBUG_ERROR, "[USB33] HC recursive ConnectController=%r\n", Status));
++  }
++  FreePool (Handles);
++}
++
++// Stock power ABI: table 0x80E8, revision 0x10003; +0x10 -> 0x1564 -> 0x41AC.
++// Read-only callback takes (port, output), with no This argument.
++typedef struct {
++  UINT64 Revision;
++  VOID *PortConfiguration;
++  EFI_STATUS (EFIAPI *GetVbusDetect)(UINT8 Port, VOID *Detected);
++  VOID *OtherMethods[7];
++  EFI_STATUS (EFIAPI *SetVbusEn)(UINT8 Port, BOOLEAN Enable);
++} UKE_USB_POWER_READ;
++STATIC_ASSERT (OFFSET_OF (UKE_USB_POWER_READ, GetVbusDetect) == 0x10, "Power read ABI");
++STATIC_ASSERT (OFFSET_OF (UKE_USB_POWER_READ, SetVbusEn) == 0x50, "Power enable ABI");
++STATIC VOID
++UkeUsbReadVbus (VOID)
++{
++  UKE_USB_POWER_READ *Power = NULL;
++  EFI_STATUS Status;
++  UINT64 Detected = 0;
++  Status = gBS->LocateProtocol (&mUkeUsbPower, NULL, (VOID **)&Power);
++  if (EFI_ERROR (Status) || Power == NULL) {
++    DEBUG ((DEBUG_ERROR, "[USB33] power read locate=%r\n", Status));
++    return;
++  }
++  DEBUG ((DEBUG_ERROR, "[USB33] power revision=%lx\n", Power->Revision));
++  if (Power->Revision != 0x10003 || Power->GetVbusDetect == NULL) {
++    DEBUG ((DEBUG_ERROR, "[USB33] power ABI mismatch; no call\n"));
++    return;
++  }
++  DEBUG ((DEBUG_ERROR, "[USB33] query stock VBUS detect port0\n"));
++  Status = Power->GetVbusDetect (0, &Detected);
++  DEBUG ((DEBUG_ERROR, "[USB33] VbusDetect status=%r raw=%lx (not a voltage measurement)\n", Status, Detected));
++}
++
++STATIC VOID
++UkeUsbEnableVbus (VOID)
++{
++  UKE_USB_POWER_READ *Power = NULL;
++  EFI_STATUS Status;
++  UINT64 Detected = 0;
++  UINT32 Mode = 0;
++  UINT8 *ForceFlag = UkeUsbRoleState ("before-VBUS-request");
++  if (ForceFlag == NULL) {
++    DEBUG ((DEBUG_ERROR, "[USB33] no verified role state; skip VBUS enable\n"));
++    return;
++  }
++  CopyMem (&Mode, ForceFlag - 0x74, sizeof (Mode));
++  if (Mode != 1) {
++    DEBUG ((DEBUG_ERROR, "[USB33] mode=%x is not Host; skip VBUS enable\n", Mode));
++    return;
++  }
++  Status = gBS->LocateProtocol (&mUkeUsbPower, NULL, (VOID **)&Power);
++  if (EFI_ERROR (Status) || Power == NULL || Power->Revision != 0x10003 || Power->GetVbusDetect == NULL || Power->SetVbusEn == NULL) {
++    DEBUG ((DEBUG_ERROR, "[USB33] power interface unavailable/mismatch; no enable\n"));
++    return;
++  }
++  Status = Power->GetVbusDetect (0, &Detected);
++  DEBUG ((DEBUG_ERROR, "[USB33] VBUS before enable status=%r raw=%lx\n", Status, Detected));
++  if (EFI_ERROR (Status) || Detected != 0) {
++    DEBUG ((DEBUG_ERROR, "[USB33] input VBUS present or unknown; no enable request\n"));
++    return;
++  }
++  DEBUG ((DEBUG_ERROR, "[USB33] stock SetVbusEn(port0,TRUE) request\n"));
++  Status = Power->SetVbusEn (0, TRUE);
++  DEBUG ((DEBUG_ERROR, "[USB33] SetVbusEn returned %r\n", Status));
++  if (EFI_ERROR (Status)) {
++    return;
++  }
++  gBS->Stall (200 * 1000);
++  Detected = 0;
++  Status = Power->GetVbusDetect (0, &Detected);
++  DEBUG ((DEBUG_ERROR, "[USB33] VBUS after enable status=%r raw=%lx\n", Status, Detected));
++}
++
+ EFI_STATUS
+ SelectAndBootDevice (
+   EFI_GUID        *ByGuid,
+@@ -337,10 +1346,55 @@ SelectAndBootDevice (
+     return Status;
+   }
+ 
+-  DEBUG ((DEBUG_INFO, "Found %d handles\n", HandleCount));
+-  DisplayDevicePaths (Handles, HandleCount);
++  DEBUG ((DEBUG_INFO, "MSBP: Found %d handles\n", HandleCount));
++
++  if (ByFilter == FilterNoUSB) {
++    // Keep the USB diagnostic code available, disabled for internal WinPE.
++    if (FALSE) {
++    DEBUG ((DEBUG_ERROR, "[USB33] before-swap\n"));
++    // Rev25: give the xHCI/USB mass-storage stack time to enumerate, then probe every volume (internal + USB)
++    {
++      UINTN  Sec;
++      // Rev25: the single Type-C port is shared with the fastboot cable -> leave time to swap in the OTG drive
++      for (Sec = 15; Sec > 0; Sec--) {
++        if (Sec == 15 || Sec == 10 || Sec <= 5) {
++          DEBUG ((DEBUG_ERROR, "[UKE] plug in the OTG USB drive now... %u s\n", (UINT32)Sec));
++        }
++        gBS->Stall (1000 * 1000);
++      }
++    }
++    DEBUG ((DEBUG_ERROR, "[USB33] before-host-start\n"));
++    UkeUsbStartHost ();
++    EfiBootManagerConnectAll ();
++    UkeUsbEnableVbus ();
++    UkeUsbActivateHost ();
++    gBS->Stall (2 * 1000 * 1000);
++    EfiBootManagerConnectAll ();
++    UkeUsbRoleState ("after-ConnectAll");
++    UkeUsbDiagSnapshot ("after-connect", TRUE);
++    UkeUsbReadVbus ();
++    DEBUG ((DEBUG_ERROR, "[USB33] photograph diagnostics now; continuing in 20 s\n"));
++    gBS->Stall (20 * 1000 * 1000);
++    } else {
++      DEBUG ((DEBUG_INFO, "[UKE34] connect internal storage for WinPE\n"));
++      EfiBootManagerConnectAll ();
++    }
++    FreePool (Handles);
++    Handles     = NULL;
++    HandleCount = 0;
++    Status      = gBS->LocateHandleBuffer (ByProtocol, ByGuid, NULL, &HandleCount, &Handles);
++    if (EFI_ERROR (Status)) {
++      DEBUG ((DEBUG_ERROR, "[UKE] re-locate after ConnectAll failed %r\n", Status));
++      return Status;
++    }
++
++    Status = UkeProbeAndBootPartitions (Handles, HandleCount);
++    if (!EFI_ERROR (Status)) {
++      return Status;
++    }
++  }
++
+   FilterHandles (Handles, &HandleCount, ByFilter);
+-  DEBUG ((DEBUG_INFO, "%d handles survived filtering\n", HandleCount));
+   if (HandleCount == 0) {
+     DEBUG ((DEBUG_WARN, "No handles survived filtering!\n"));
+     return EFI_NOT_FOUND;
+diff --git a/PcBdsPkg/MsBootPolicy/MsBootPolicy.h b/PcBdsPkg/MsBootPolicy/MsBootPolicy.h
+index 2dcf1d4..e04866c 100644
+--- a/PcBdsPkg/MsBootPolicy/MsBootPolicy.h
++++ b/PcBdsPkg/MsBootPolicy/MsBootPolicy.h
+@@ -15,6 +15,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
+ 
+ #include <Guid/ConnectConInEvent.h>
+ #include <Guid/GlobalVariable.h>
++#include <Guid/FileInfo.h>
+ #include <Guid/StatusCodeDataTypeVariable.h>
+ 
+ #include <Protocol/Bds.h>
+diff --git a/PcBdsPkg/MsBootPolicy/MsBootPolicy.inf b/PcBdsPkg/MsBootPolicy/MsBootPolicy.inf
+index 430550d..5bbc1ed 100644
+--- a/PcBdsPkg/MsBootPolicy/MsBootPolicy.inf
++++ b/PcBdsPkg/MsBootPolicy/MsBootPolicy.inf
+@@ -23,6 +23,7 @@
+ 
+ [Sources]
+   MsBootPolicy.c
++  UkeUfsSnapshot.c
+ 
+ [Packages]
+   MdePkg/MdePkg.dec
+@@ -33,6 +34,7 @@
+ [LibraryClasses]
+   DevicePathLib
+   BaseLib
++  IoLib
+   MemoryAllocationLib
+   UefiApplicationEntryPoint
+   UefiBootServicesTableLib
+@@ -52,8 +54,14 @@
+   GraphicsConsoleHelperLib
+ 
+ [Guids]
++  gEfiFileInfoGuid
+ 
+ [Protocols]
++  gEfiUsb2HcProtocolGuid
++  gEfiUsbIoProtocolGuid
++  gEfiPciIoProtocolGuid
++  gEfiBlockIoProtocolGuid
++  gEfiGraphicsOutputProtocolGuid
+   gEfiSimpleFileSystemProtocolGuid
+   gEfiLoadFileProtocolGuid
+   gEfiLoadedImageProtocolGuid

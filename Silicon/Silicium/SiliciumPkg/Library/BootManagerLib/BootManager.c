@@ -34,6 +34,34 @@ STATIC UINTN YPos = 0;
 //
 STATIC CONST CHAR8 *ComboMessage = "[Volume Up] Boot Manager";
 
+
+// UKE_HB: diagnostic heartbeat + BDS progress markers
+STATIC EFI_EVENT mUkeHbEvent = NULL;
+STATIC UINTN     mUkeHbCount = 0;
+
+STATIC
+VOID
+EFIAPI
+UkeHeartbeat (IN EFI_EVENT Event, IN VOID *Context)
+{
+  mUkeHbCount++;
+  if ((mUkeHbCount % 10) == 0) {
+    DEBUG ((EFI_D_INFO, "[HB] %u.%u s\n", (UINT32)(mUkeHbCount / 2), (UINT32)((mUkeHbCount % 2) * 5)));
+  }
+}
+
+STATIC
+VOID
+UkeStartHeartbeat (VOID)
+{
+  if (mUkeHbEvent != NULL) {
+    return;
+  }
+  if (!EFI_ERROR (gBS->CreateEvent (EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_CALLBACK, UkeHeartbeat, NULL, &mUkeHbEvent))) {
+    gBS->SetTimer (mUkeHbEvent, TimerPeriodic, 5000000);
+  }
+}
+
 VOID
 EFIAPI
 PlatformBootManagerBeforeConsole ()
@@ -48,7 +76,7 @@ PlatformBootManagerBeforeConsole ()
   MsBootOptionsLibRegisterDefaultBootOptions ();
 
   // Register Console Variables
-  EfiBootManagerUpdateConsoleVariable (ConIn,  (EFI_DEVICE_PATH_PROTOCOL *)&KeypadDevicePath,  NULL);
+  // EfiBootManagerUpdateConsoleVariable (ConIn,  (EFI_DEVICE_PATH_PROTOCOL *)&KeypadDevicePath,  NULL);
   EfiBootManagerUpdateConsoleVariable (ConOut, (EFI_DEVICE_PATH_PROTOCOL *)&DisplayDevicePath, NULL);
   EfiBootManagerUpdateConsoleVariable (ErrOut, (EFI_DEVICE_PATH_PROTOCOL *)&DisplayDevicePath, NULL);
 
@@ -104,6 +132,9 @@ PlatformBootManagerAfterConsole ()
   EFI_STATUS                    Status      = EFI_SUCCESS;
   EFI_GRAPHICS_OUTPUT_PROTOCOL *GopProtocol = NULL;
 
+  DEBUG ((EFI_D_INFO, "UKE: AfterConsole begin\n"));
+  UkeStartHeartbeat ();
+
   // Post Setup GOP
   PostGopSetup (&GopProtocol);
 
@@ -113,20 +144,23 @@ PlatformBootManagerAfterConsole ()
     DEBUG ((EFI_D_ERROR, "%a: Failed to Display Boot Logo! Status = %r\n", __FUNCTION__, Status));
   }
 
-  // Register Key Callback
-  Status = RegisterKeyCallback ((EFI_DEVICE_PATH_PROTOCOL *)&KeypadDevicePath);
-  if (!EFI_ERROR (Status) && GopProtocol != NULL) {
-    // Set Screen Resolution
+  DEBUG ((EFI_D_INFO, "UKE: [BDS] Logo displayed successfully\n"));
+
+  if (GopProtocol != NULL && GopProtocol->Mode != NULL && GopProtocol->Mode->Info != NULL) {
     UINT32 ScreenWidth  = GopProtocol->Mode->Info->HorizontalResolution;
     UINT32 ScreenHeight = GopProtocol->Mode->Info->VerticalResolution;
-
-    // Set Combo Message Position
+    DEBUG ((EFI_D_INFO, "UKE: [BDS] Screen Resolution: %u x %u\n", ScreenWidth, ScreenHeight));
     XPos = (ScreenWidth - AsciiStrLen (ComboMessage) * EFI_GLYPH_WIDTH) / 2;
     YPos = ScreenHeight * 48 / 50;
+  } else {
+    DEBUG ((EFI_D_ERROR, "UKE: [BDS] GopProtocol or Mode is NULL! (%p)\n", GopProtocol));
   }
 
-  // Execute Secondary After Console
+  DEBUG ((EFI_D_INFO, "UKE: [BDS] Bypassing Keypad callback to prevent PMIC lockup\n"));
+
+  DEBUG ((EFI_D_INFO, "UKE: [BDS] Calling DeviceBootManagerAfterConsole\n"));
   DeviceBootManagerAfterConsole ();
+  DEBUG ((EFI_D_INFO, "UKE: [BDS] AfterConsole complete!\n"));
 }
 
 VOID
@@ -151,6 +185,8 @@ PlatformBootManagerPriorityBoot (IN OUT UINT16 **BootNext)
   EFI_STATUS                   Status;
   EFI_BOOT_MANAGER_LOAD_OPTION LoadOption;
   BOOLEAN                      BootManagerFlag;
+
+  DEBUG ((EFI_D_INFO, "UKE: PriorityBoot\n"));
 
   // Unregister Key Callback
   UnregisterKeyCallback ();
@@ -181,6 +217,7 @@ PlatformBootManagerWaitCallback (IN UINT16 TimeoutRemain)
 
   // Get Timeout Time
   UINT16 Timeout = PcdGet16 (PcdPlatformBootTimeOut);
+  DEBUG ((EFI_D_INFO, "UKE: Wait %u/%u\n", (UINT32)TimeoutRemain, (UINT32)Timeout));
 
   // Check Remaining Timeout
   if (TimeoutRemain == Timeout || TimeoutRemain == 0) {
@@ -200,6 +237,8 @@ EFIAPI
 PlatformBootManagerUnableToBoot ()
 {
   EFI_STATUS Status;
+
+  DEBUG ((EFI_D_ERROR, "UKE: UnableToBoot\n"));
 
   // Execute Secondary Unable To Boot
   DeviceBootManagerUnableToBoot ();

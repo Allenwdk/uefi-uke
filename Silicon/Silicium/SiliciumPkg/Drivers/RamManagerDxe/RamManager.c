@@ -60,7 +60,7 @@ HandleRamRange (
   }
 
   // Show Mapped RAM Range
-  DEBUG ((EFI_D_WARN, "Successfully Mapped RAM Range: 0x%llx - 0x%llx\n", Base, Length));
+  DEBUG ((EFI_D_INFO, "Successfully Mapped RAM Range: 0x%llx - 0x%llx\n", Base, Length));
 }
 
 VOID
