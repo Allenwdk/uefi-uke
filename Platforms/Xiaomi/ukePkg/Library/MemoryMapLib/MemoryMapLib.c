@@ -31,7 +31,10 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   {"qdss_apps_region@82800000", 0x82800000, 0x02000000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"xbl_ramdump_region@84a00000", 0x84A00000, 0x00200000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"dsm_partition_1_region@86b00000", 0x86B00000, 0x03700000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
-  {"mpss_region@8bc00000", 0x8BC00000, 0x0CD00000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
+  // Stock uke DT marks mpss_region status="disabled" (Wi-Fi-only tablet, no cellular modem).
+  // Reclaim the 2 MiB-aligned 204 MiB body as Conv and keep a 1 MiB guard before q6_mpss_dtb_region@98900000.
+  {"mpss_reclaim@8bc00000", 0x8BC00000, 0x0CC00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"mpss_guard@98800000", 0x98800000, 0x00100000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"q6_mpss_dtb_region@98900000", 0x98900000, 0x00080000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"ipa_fw_region@98980000", 0x98980000, 0x00010000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"ipa_gsi_region@98990000", 0x98990000, 0x0000A000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
@@ -52,8 +55,9 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   {"tatags_region@d8800000", 0xD8800000, 0x093B0000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"reserved_region@e1bb0000", 0xE1BB0000, 0x00190000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"Display Reserved", 0xE3940000, 0x02B00000, AddMem, MEM_RES, SYS_MEM_CAP, Reserv, WRITE_THROUGH_XN},
-  {"trust_ui_vm_region@f3800000", 0xF3800000, 0x04400000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
-  {"oem_vm_region@f7c00000", 0xF7C00000, 0x04C00000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
+  // Stock uke DT marks trust_ui_vm_region (68 MiB) and oem_vm_region (76 MiB) as reusable CMA.
+  {"trust_ui_vm_region@f3800000", 0xF3800000, 0x04400000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  {"oem_vm_region@f7c00000", 0xF7C00000, 0x04C00000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   {"llcc_lpi_region@ff800000", 0xFF800000, 0x00380000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   // GMU pool (the ADT's gmu-memory node): the physical pages of the GMU payloads, adopted by the
   // NativeAdreno driver over IODeviceMemory::withRange instead of allocated from the kernel VM.
@@ -230,28 +234,41 @@ UkePrepareMemoryMap (IN CONST VOID *Fdt)
   Root = FdtPathOffset (Fdt, "/");
   Memory = FdtPathOffset (Fdt, "/memory");
   Res = FdtPathOffset (Fdt, "/reserved-memory");
-  // Bound the map to the recorded 12 GiB Uke live bank layout.
+  // Support both 8 GiB (0x8c0000000..0xa00000000) and 12 GiB (0x8c0000000..0xb00000000) Uke SKUs.
   if (Root < 0 || Memory < 0 || Res < 0 ||
       !UkeTwoCells (Fdt, Root, "#address-cells") || !UkeTwoCells (Fdt, Root, "#size-cells") ||
       !UkeTwoCells (Fdt, Res, "#address-cells") || !UkeTwoCells (Fdt, Res, "#size-cells")) { return; }
   Value = FdtGetProp (Fdt, Memory, "ddr_size", &Length);
-  if (Value == NULL || Length != 4 || Fdt32ToCpu (ReadUnaligned32 (Value)) != 12 ||
+  if (Value == NULL || Length != 4) { return; }
+  UINT32 DdrSize = Fdt32ToCpu (ReadUnaligned32 (Value));
+  if ((DdrSize != 8 && DdrSize != 12) ||
       !UkeEnabled (Fdt, Memory) || !UkeRanges (Fdt, Memory, Free, &FreeCount) ||
       FreeCount == 0 || !UkeInitrd (Fdt, &Inputs[0])) { return; }
+  UINT64 HighMax = (DdrSize == 8) ? 0xa00000000ULL : 0xb00000000ULL;
   UINTN HighBanks = 0;
   for (UINTN I = 0; I < FreeCount; I++) {
     UINT64 Base = Free[I].Base;
     UINT64 End = Free[I].End;
     if (!((Base >= 0x80000000ULL && End <= 0x100000000ULL) ||
-          (Base >= 0x880000000ULL && End <= 0xb00000000ULL))) { return; }
-    if (Base == 0x8c0000000ULL && End == 0x980000000ULL) { HighBanks |= 1; }
-    if (Base == 0x980000000ULL && End == 0xb00000000ULL) { HighBanks |= 2; }
+          (Base >= 0x880000000ULL && End <= HighMax))) { return; }
+    if (DdrSize == 8) {
+      if (Base == 0x8c0000000ULL && End == 0xa00000000ULL) { HighBanks = 3; }
+    } else {
+      if (Base == 0x8c0000000ULL && End == 0x980000000ULL) { HighBanks |= 1; }
+      if (Base == 0x980000000ULL && End == 0xb00000000ULL) { HighBanks |= 2; }
+    }
     for (UINTN J = 0; J < I; J++) {
       if (Base < Free[J].End && End > Free[J].Base) { return; }
     }
   }
   if (HighBanks != 3) { return; }
   for (INT32 Node = FdtFirstSubnode (Fdt, Res); Node >= 0; Node = FdtNextSubnode (Fdt, Node)) {
+    CONST CHAR8 *Name = FdtGetName (Fdt, Node, NULL);
+    if (Name != NULL &&
+        (AsciiStrCmp (Name, "trust_ui_vm_region@f3800000") == 0 ||
+         AsciiStrCmp (Name, "oem_vm_region@f7c00000") == 0)) {
+      continue;
+    }
     if (UkeEnabled (Fdt, Node) && !UkeRanges (Fdt, Node, Reserved, &ReservedCount)) { return; }
   }
   // Preserve the FDT reservation block, including entries outside /reserved-memory.
@@ -279,11 +296,10 @@ UkePrepareMemoryMap (IN CONST VOID *Fdt)
   // Keep this destination reserved through SEC/DXE; DarwinBoot later releases
   // its verified payload pages from the final ExitBootServices map.
   Inputs[2] = (UKE_RAM_RANGE){0xa8000000ULL, 0xb2000000ULL};
-  // The sub-8C high fragments retain their existing qualification boundary.
-  if (!UkeCut (Free, &FreeCount, (UKE_RAM_RANGE){0x880000000ULL, 0x8c0000000ULL})) { return; }
+  // Keep verified sub-8C high-bank fragments (0x880000000, 0x8b0000000, 0x8ba100000; +952 MiB).
   for (UINTN I = 0; I < ARRAY_SIZE (Inputs); I++) {
     if (!((Inputs[I].Base >= 0x80000000ULL && Inputs[I].End <= 0x100000000ULL) ||
-          (Inputs[I].Base >= 0x880000000ULL && Inputs[I].End <= 0xb00000000ULL))) { return; }
+          (Inputs[I].Base >= 0x880000000ULL && Inputs[I].End <= HighMax))) { return; }
     Inputs[I].Base &= ~UKE_PAGE_MASK;
     Inputs[I].End = (Inputs[I].End + UKE_PAGE_MASK) & ~UKE_PAGE_MASK;
     if (!UkeCut (Free, &FreeCount, Inputs[I])) { return; }
@@ -315,6 +331,7 @@ UkePrepareMemoryMap (IN CONST VOID *Fdt)
     }
     // Unproven parts stay reserved, including active firmware and peripheral ranges.
     for (UINTN J = 0; J < KeepCount; J++) {
+      if (ExistingFree && Keep[J].Base >= HighMax) { continue; }
       EFI_MEMORY_REGION_DESCRIPTOR Held = D;
       if (ExistingFree) {
         Held.ResourceType = MEM_RES;
