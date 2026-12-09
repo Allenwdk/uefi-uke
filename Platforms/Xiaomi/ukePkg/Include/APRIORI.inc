@@ -98,6 +98,7 @@ APRIORI DXE {
   # INF Binaries/uke/QcomPkg/Drivers/UsbDeviceDxe/UsbDeviceDxe.inf
   INF Binaries/uke/QcomPkg/Drivers/UsbConfigDxe/UsbConfigDxe.inf
   INF ukePkg/Drivers/UkeUsbHostDxe/UkeUsbHostDxe.inf
+  INF ukePkg/Drivers/UkeSlotGuardDxe/UkeSlotGuardDxe.inf
 #   INF Binaries/uke/QcomPkg/Drivers/ButtonsDxe/ButtonsDxe.inf
   INF Binaries/uke/QcomPkg/Drivers/TsensDxe/TsensDxe.inf
   INF Binaries/uke/QcomPkg/Drivers/LimitsDxe/LimitsDxe.inf
