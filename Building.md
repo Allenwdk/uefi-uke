@@ -106,3 +106,28 @@ How to do that Highly depends on the Antivirus you're using, On Microsoft Defend
 Virus & thread protection -> Virus & thread protection settings -> Exclusions -> Add or remove exclusions
 ```
 In there you can Add the `Mu-Silicium` Folder as an Exclusion.
+
+## Xiaomi Pad 7 wave2 USB-C deployment
+
+The wave2 USB-C profile builds the corrected UKEUSB table together with the
+other platform tables and drivers. Use the committed source from this branch.
+The build script creates its own workspace, exports the pinned dependencies,
+applies the two platform patches under `Resources/Patches/UkeWave2/`, compiles
+the ASL, and packages the AArch64 firmware into an Android v4 boot image.
+
+```sh
+Resources/Scripts/build_uke_wave2.sh \
+  /home/allenwdk/SharkyWoa-Uke/muxyang-uefi-stock-logs \
+  /home/allenwdk/SharkyWoa-Uke/SharkyWoA-uke/dist/host-tools \
+  /tmp/uke-wave2-output
+```
+
+Supply the local checkout with the pinned submodule objects, the vendor files
+at `Binaries/uke`, and the device tree at `Resources/DTBs/uke.dtb`. The external
+host tools provide ACPICA and BaseTools built from Mu BaseCore `cfb9372`. The
+verified setup used Clang and LLD 23.1.5, ACPICA 20260930 and gzip 1.15.
+
+The December 9, 2026 `boot_a` deployment image has SHA-256
+`b8012379db31aa0fe919f81083a9783cbb0e7c8470a99a3ec252bd4d08a1fe2f`.
+Check the generated `UEFI-uke-wave2-usbc.img` against this hash when reproducing
+that specific build.
