@@ -700,5 +700,67 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                         "\\_SB.GIO0", 0, ResourceConsumer) { 160 }
             })
         }
+
+        //
+        // Qualcomm Adreno 732 GPU (SM7675 / Cliffs) for SharkyWoA Adreno732 WDDM 2.7 KMD
+        // KGSL MMIO + GMU Core + GPUCC + KGSL-SMMU + GIC_SPI 300 (GSIV 0x14C)
+        //
+        Device (GPU0)
+        {
+            Name (_HID, "QCOM0732")
+            Name (_CID, "UKE0732")
+            Name (_UID, Zero)
+            Name (_CCA, Zero)
+            Name (_S0W, 0x03)
+
+            Method (_STA, 0, NotSerialized)
+            {
+                Return (0x0F)
+            }
+
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x03D00000, 0x00040000)
+                Memory32Fixed (ReadWrite, 0x03D6A000, 0x00016000)
+                Memory32Fixed (ReadWrite, 0x03D90000, 0x0000A000)
+                Memory32Fixed (ReadWrite, 0x03DA0000, 0x00040000)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, ,, )
+                {
+                    0x0000014C
+                }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, ,, )
+                {
+                    0x00000073
+                }
+            })
+        }
+
+        //
+        // Qualcomm SM7675 Iris v3 VPU (vpu30_2v) + VIDEO_CC
+        // VPU MMIO (0x0AA00000, 960 KiB) + VIDEO_CC (0x0AAF0000, 64 KiB) + GIC_SPI 174 (GSIV 0xCE)
+        //
+        Device (VID0)
+        {
+            Name (_HID, "QCOM0733")
+            Name (_CID, "UKEV0001")
+            Name (_UID, Zero)
+            Name (_CCA, One)
+            Name (_S0W, 0x03)
+
+            Method (_STA, 0, NotSerialized)
+            {
+                Return (0x0F)
+            }
+
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x0AA00000, 0x000F0000)
+                Memory32Fixed (ReadWrite, 0x0AAF0000, 0x00010000)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, ,, )
+                {
+                    0x000000CE
+                }
+            })
+        }
 }
 }
