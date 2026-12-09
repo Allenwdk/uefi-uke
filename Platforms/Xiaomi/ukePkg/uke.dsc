@@ -41,6 +41,7 @@
   gEfiMdePkgTokenSpaceGuid.PcdDebugPrintErrorLevel|0x80000000
 !endif
   gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut|0
+  gEfiMdeModulePkgTokenSpaceGuid.PcdStatusCodeUseSerial|FALSE
   #
   # DDR Memory
   #
@@ -89,6 +90,13 @@
   # QCOM Libraries
   #
   ConfigurationMapLib|ukePkg/Library/ConfigurationMapLib/ConfigurationMapLib.inf
+
+[LibraryClasses.common.DXE_RUNTIME_DRIVER]
+  # Keep reset and status reporting independent of the boot-time console.
+  DebugLib|MdePkg/Library/BaseDebugLibNull/BaseDebugLibNull.inf
+  SerialPortLib|MdePkg/Library/BaseSerialPortLibNull/BaseSerialPortLibNull.inf
+  ReportStatusCodeLib|MdePkg/Library/BaseReportStatusCodeLibNull/BaseReportStatusCodeLibNull.inf
+  HwResetSystemLib|ukePkg/Library/UkeResetSystemLib/UkeResetSystemLib.inf
 
 [Components]
   ukePkg/Drivers/UkeUsbHostDxe/UkeUsbHostDxe.inf
