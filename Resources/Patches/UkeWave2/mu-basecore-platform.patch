@@ -1,0 +1,144 @@
+diff --git a/ArmPkg/Drivers/CpuDxe/CpuDxe.c b/ArmPkg/Drivers/CpuDxe/CpuDxe.c
+index be76ed1..5be84ee 100644
+--- a/ArmPkg/Drivers/CpuDxe/CpuDxe.c
++++ b/ArmPkg/Drivers/CpuDxe/CpuDxe.c
+@@ -302,7 +302,6 @@ RemapUnusedMemoryNx (
+   VOID
+   )
+ {
+-  UINT64                 TestBit;
+   UINTN                  MemoryMapSize;
+   UINTN                  MapKey;
+   UINTN                  DescriptorSize;
+@@ -312,9 +311,7 @@ RemapUnusedMemoryNx (
+   EFI_MEMORY_DESCRIPTOR  *MemoryMapEnd;
+   EFI_STATUS             Status;
+ 
+-  TestBit = LShiftU64 (1, EfiBootServicesData);
+   // MU_CHANGE START: Use memory protection HOB instead of PCD
+-  // if ((PcdGet64 (PcdDxeNxMemoryProtectionPolicy) & TestBit) == 0) {
+   if (gDxeMps.NxProtectionPolicy.Fields.EfiConventionalMemory == 0) {
+     // MU_CHANGE END
+     return;
+diff --git a/ArmPkg/Library/DefaultExceptionHandlerLib/AArch64/DefaultExceptionHandler.c b/ArmPkg/Library/DefaultExceptionHandlerLib/AArch64/DefaultExceptionHandler.c
+index 5f9bcf7..55e0ee4 100644
+--- a/ArmPkg/Library/DefaultExceptionHandlerLib/AArch64/DefaultExceptionHandler.c
++++ b/ArmPkg/Library/DefaultExceptionHandlerLib/AArch64/DefaultExceptionHandler.c
+@@ -336,6 +336,15 @@ DefaultExceptionHandler (
+     gST->ConOut->OutputString (gST->ConOut, UnicodeBuffer);
+   }
+ 
++  DEBUG ((
++    DEBUG_ERROR,
++    "[UKE POWER] PC %lx FAR %lx ESR %lx LR %lx\n",
++    SystemContext.SystemContextAArch64->ELR,
++    SystemContext.SystemContextAArch64->FAR,
++    SystemContext.SystemContextAArch64->ESR,
++    SystemContext.SystemContextAArch64->LR
++    ));
++
+   ASSERT (FALSE);
+   CpuDeadLoop ();
+ }
+diff --git a/MdeModulePkg/Core/Dxe/Dispatcher/Dispatcher.c b/MdeModulePkg/Core/Dxe/Dispatcher/Dispatcher.c
+index d7c7147..d820e6f 100644
+--- a/MdeModulePkg/Core/Dxe/Dispatcher/Dispatcher.c
++++ b/MdeModulePkg/Core/Dxe/Dispatcher/Dispatcher.c
+@@ -407,6 +407,10 @@ CoreDispatcher (
+   EFI_CORE_DRIVER_ENTRY  *DriverEntry;
+   BOOLEAN                ReadyToRun;
+   EFI_EVENT              DxeDispatchEvent;
++  CONST CHAR8            *TracedDriver;
++  STATIC CONST EFI_GUID  ClockDxeGuid = { 0x4db5dea6, 0x5302, 0x4d1a, { 0x8a, 0x82, 0x67, 0x7a, 0x68, 0x3b, 0x0d, 0x29 } };
++  STATIC CONST EFI_GUID  PmicDxeGuid  = { 0x5776232e, 0x082d, 0x4b75, { 0x9a, 0x0e, 0xfe, 0x1d, 0x13, 0xf7, 0xa5, 0xd9 } };
++  STATIC CONST EFI_GUID  SpmiDxeGuid  = { 0x2a7b4bef, 0x80cd, 0x49e1, { 0xb4, 0x73, 0x37, 0x4b, 0xa4, 0xd6, 0x73, 0xfc } };
+ 
+   PERF_FUNCTION_BEGIN ();
+ 
+@@ -446,6 +450,15 @@ CoreDispatcher (
+                       EFI_CORE_DRIVER_ENTRY_SIGNATURE
+                       );
+ 
++      TracedDriver = NULL;
++      if (CompareGuid (&DriverEntry->FileName, &ClockDxeGuid)) {
++        TracedDriver = "ClockDxe";
++      } else if (CompareGuid (&DriverEntry->FileName, &PmicDxeGuid)) {
++        TracedDriver = "PmicDxe";
++      } else if (CompareGuid (&DriverEntry->FileName, &SpmiDxeGuid)) {
++        TracedDriver = "SpmiDxe";
++      }
++
+       //
+       // Load the DXE Driver image into memory. If the Driver was transitioned from
+       // Untrused to Scheduled it would have already been loaded so we may need to
+@@ -453,6 +466,10 @@ CoreDispatcher (
+       //
+       if ((DriverEntry->ImageHandle == NULL) && !DriverEntry->IsFvImage) {
+         DEBUG ((DEBUG_INFO, "Loading driver %g\n", &DriverEntry->FileName));
++        if (TracedDriver != NULL) {
++          DEBUG ((DEBUG_ERROR, "[UKE] %a LoadImage begin\n", TracedDriver));
++        }
++
+         Status = CoreLoadImage (
+                    FALSE,
+                    gDxeCoreImageHandle,
+@@ -461,6 +478,9 @@ CoreDispatcher (
+                    0,
+                    &DriverEntry->ImageHandle
+                    );
++        if (TracedDriver != NULL) {
++          DEBUG ((DEBUG_ERROR, "[UKE] %a LoadImage returned %r\n", TracedDriver, Status));
++        }
+ 
+         //
+         // Update the driver state to reflect that it's been loaded
+@@ -517,8 +537,16 @@ CoreDispatcher (
+           );
+         ASSERT (DriverEntry->ImageHandle != NULL);
+ 
++        if (TracedDriver != NULL) {
++          DEBUG ((DEBUG_ERROR, "[UKE] %a StartImage begin\n", TracedDriver));
++        }
++
+         Status = CoreStartImage (DriverEntry->ImageHandle, NULL, NULL);
+ 
++        if (TracedDriver != NULL) {
++          DEBUG ((DEBUG_ERROR, "[UKE] %a StartImage returned %r\n", TracedDriver, Status));
++        }
++
+         REPORT_STATUS_CODE_WITH_EXTENDED_DATA (
+           EFI_PROGRESS_CODE,
+           (EFI_SOFTWARE_DXE_CORE | EFI_SW_PC_INIT_END),
+diff --git a/MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatform.c b/MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatform.c
+index 8b58b9e..51de5c5 100644
+--- a/MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatform.c
++++ b/MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatform.c
+@@ -248,5 +248,5 @@ AcpiPlatformEntryPoint (
+   //
+   // The driver does not require to be kept loaded.
+   //
+-  return EFI_REQUEST_UNLOAD_IMAGE;
++  return EFI_SUCCESS;
+ }
+diff --git a/MdeModulePkg/Universal/BdsDxe/BdsEntry.c b/MdeModulePkg/Universal/BdsDxe/BdsEntry.c
+index 0315390..5e1fe0f 100644
+--- a/MdeModulePkg/Universal/BdsDxe/BdsEntry.c
++++ b/MdeModulePkg/Universal/BdsDxe/BdsEntry.c
+@@ -415,7 +415,9 @@ BootBootOptions (
+     // All the driver options should have been processed since
+     // now boot will be performed.
+     //
++    DEBUG ((EFI_D_INFO, "UKE: [BDS-ENTRY] Booting: %s (Option 0x%04x)\n", BootOptions[Index].Description, BootOptions[Index].OptionNumber));
+     EfiBootManagerBoot (&BootOptions[Index]);
++    DEBUG (((EFI_ERROR (BootOptions[Index].Status) ? EFI_D_ERROR : EFI_D_INFO), "UKE: [BDS-ENTRY] EfiBootManagerBoot returned Status=%r\n", BootOptions[Index].Status));
+ 
+     PlatformBootManagerProcessBootCompletion (&BootOptions[Index]);        // MU_CHANGE 00076 - record boot status
+     //
+@@ -971,6 +973,7 @@ BdsEntry (
+   PERF_INMODULE_BEGIN ("PlatformBootManagerAfterConsole");
+   PlatformBootManagerAfterConsole ();
+   PERF_INMODULE_END ("PlatformBootManagerAfterConsole");
++  DEBUG ((EFI_D_INFO, "UKE: [BDS-ENTRY] AfterConsole returned successfully\n"));
+ 
+   //
+   // If any component set PcdTestKeyUsed to TRUE because use of a test key
