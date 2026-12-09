@@ -385,6 +385,23 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
         }
 
         //
+        // GPIO-less Laptop/Slate Mode Indicator (msgpiowin32.sys injection interface)
+        // Exposes GUID_GPIOBUTTONS_LAPTOPSLATE_INTERFACE ({317fc439-3f77-41c8-b09e-08ad63272aa3})
+        // for uke_kbd (ACPI\UKEK0001) to inject Laptop (1) / Slate (0) posture from Pogo attach state.
+        //
+        Device (SLAT)
+        {
+            Name (_HID, "UKES0060")
+            Name (_CID, EisaId ("PNP0C60"))
+            Name (_UID, Zero)
+
+            Method (_STA, 0, NotSerialized)
+            {
+                Return (0x0F)
+            }
+        }
+
+        //
         // SM7675 SPMI PMIC Arbiter v7 Unified Bus Controller (core / cnfg / obsrvr / chnls)
         // Enumerates UKE\SPMI_BUTTONS, UKE\SPMI_BATTERY, UKE\SPMI_RTC via GUID_UKE_SPMI_BUS_INTERFACE.
         // DTS qcom,spmi@c42d000:
