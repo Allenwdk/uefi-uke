@@ -6,7 +6,7 @@
 //   - MMIO         : 0x0A600000, size 0x00100000
 //   - dwc3 IRQ     : GIC_SPI 0x85 level-high -> GSI 0x85 + 32 = 0xA5 (165)
 //   - pwr_event IRQ: GIC_SPI 0x82 level-high -> GSI 0x82 + 32 = 0xA2 (162)
-//   - DMA          : _CCA = 0 (non-coherent DWC3 under SMMU Stage-1-off bypass; matches Qualcomm WoA URS0)
+//   - DMA          : _CCA = 0 (required by Windows URS/USBXHCI PrepareHardware; _CCA = 1 triggers 0xC000000D)
 // Self-contained SSDT (no external \_SB.PSUB or \_SB.CCST dependencies).
 // Physical note: External Type-C 5V VBUS depends on UEFI PMIC/GLINK VBUS enablement or powered hub.
 //
@@ -38,7 +38,27 @@ DefinitionBlock ("UkeUsb.aml", "SSDT", 2, "XIAOMI", "UKEUSB", 1)
             {
                 Name (_ADR, Zero)
                 Name (_CCA, Zero)
-                Name (_S0W, 3)
+                Name (_S0W, 0)
+
+                OperationRegion (DWC3, SystemMemory, 0x0A60C100, 0x0200)
+                Field (DWC3, DWordAcc, NoLock, Preserve)
+                {
+                    Offset (0x0C),
+                    GRXT, 32,
+                    GCTL, 32,
+                    Offset (0x100),
+                    GU2P, 32,
+                    Offset (0x1C0),
+                    GU3P, 32
+                }
+
+                OperationRegion (QSCR, SystemMemory, 0x0A6F8800, 0x0100)
+                Field (QSCR, DWordAcc, NoLock, Preserve)
+                {
+                    Offset (0x58),
+                    QIST, 32,
+                    QIMK, 32
+                }
 
                 Name (_CRS, ResourceTemplate ()
                 {
@@ -78,6 +98,92 @@ DefinitionBlock ("UkeUsb.aml", "SSDT", 2, "XIAOMI", "UKEUSB", 1)
                                 0xFF, 0xFF, 0xFF, 0xFF
                             }
                         })
+
+                        Method (_DSM, 4, Serialized)
+                        {
+                            If (LEqual (Arg0, ToUUID ("CE2EE385-00E6-48CB-9F05-2EDB927C4899")))
+                            {
+                                Switch (ToInteger (Arg2))
+                                {
+                                    Case (0)
+                                    {
+                                        If (LEqual (ToInteger (Arg1), Zero))
+                                        {
+                                            Return (Buffer () { 0x21 })
+                                        }
+                                        Return (Buffer () { 0x01 })
+                                    }
+                                    Case (5)
+                                    {
+                                        // Disable U1/U2 SuperSpeed link power transitions (matches SM7675 snps,dis-u1/u2-entry-quirk)
+                                        Return (0x01)
+                                    }
+                                    Default
+                                    {
+                                        Return (Buffer () { 0x00 })
+                                    }
+                                }
+                            }
+
+                            Return (Buffer () { 0x00 })
+                        }
+                    }
+
+                    Device (PRT2)
+                    {
+                        Name (_ADR, 0x02)
+
+                        Name (_UPC, Package ()
+                        {
+                            1, // Connectable
+                            9, // Type-C USB2/SS
+                            0,
+                            0
+                        })
+
+                        Name (_PLD, Package ()
+                        {
+                            Buffer ()
+                            {
+                                0x82,
+                                0x00, 0x00, 0x00,
+                                0x00, 0x00, 0x00, 0x00,
+                                0x69,
+                                0x0C,
+                                0x00, 0x00,
+                                0x00, 0x00, 0x00, 0x00,
+                                0xFF, 0xFF, 0xFF, 0xFF
+                            }
+                        })
+
+                        Method (_DSM, 4, Serialized)
+                        {
+                            If (LEqual (Arg0, ToUUID ("CE2EE385-00E6-48CB-9F05-2EDB927C4899")))
+                            {
+                                Switch (ToInteger (Arg2))
+                                {
+                                    Case (0)
+                                    {
+                                        If (LEqual (ToInteger (Arg1), Zero))
+                                        {
+                                            Return (Buffer () { 0x21 })
+                                        }
+                                        Return (Buffer () { 0x01 })
+                                    }
+                                    Case (5)
+                                    {
+                                        // Disable U1/U2 SuperSpeed link power transitions (matches SM7675 snps,dis-u1/u2-entry-quirk)
+                                        Return (0x01)
+                                    }
+                                    Default
+                                    {
+                                        Return (Buffer () { 0x00 })
+                                    }
+                                }
+                            }
+
+                            Return (Buffer () { 0x00 })
+                        }
                     }
                 }
 
@@ -96,9 +202,24 @@ DefinitionBlock ("UkeUsb.aml", "SSDT", 2, "XIAOMI", "UKEUSB", 1)
                             {
                                 If (LEqual (ToInteger (Arg1), Zero))
                                 {
-                                    Return (Buffer () { 0x1D })
+                                    Return (Buffer () { 0x1F })
                                 }
                                 Return (Buffer () { 0x01 })
+                            }
+                            Case (1)
+                            {
+                                // Post-HCRST DWC3 quirk & QSCRATCH IRQ mask restore (called by USBXHCI)
+                                Store (0x00000000, GRXT)
+                                Store (Or (And (GCTL, 0xFFFFCFFF), 0x00001060), GCTL)
+                                Store (And (GU2P, 0xFFFFFEBF), GU2P)
+                                Store (Or (GU3P, 0x08000400), GU3P)
+                                Store (0x00000000, QIMK)
+                                Store (QIST, Local0)
+                                If (LNotEqual (Local0, Zero))
+                                {
+                                    Store (Local0, QIST)
+                                }
+                                Return (Zero)
                             }
                             Case (2)
                             {
