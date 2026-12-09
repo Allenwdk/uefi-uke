@@ -34,6 +34,7 @@
 #define XHCI_USBSTS_ADDR             (DWC3_BASE_ADDR + 0x0024U)
 #define XHCI_PORTSC1_ADDR            (DWC3_BASE_ADDR + 0x0420U)
 #define XHCI_PORTSC2_ADDR            (DWC3_BASE_ADDR + 0x0430U)
+#define DWC3_GRXTHRCFG_ADDR          (DWC3_BASE_ADDR + 0xC10CU)
 #define DWC3_GCTL_ADDR               (DWC3_BASE_ADDR + 0xC110U)
 #define DWC3_GUSB2PHYCFG_ADDR        (DWC3_BASE_ADDR + 0xC200U)
 #define DWC3_GUSB3PIPECTL_ADDR       (DWC3_BASE_ADDR + 0xC2C0U)
@@ -1261,7 +1262,8 @@ EnsureDwc3HostMode (
   Gctl |= (DWC3_GCTL_DSBLCLKGTNG | DWC3_GCTL_U2EXIT_LFPS);
   MmioWrite32 (DWC3_GCTL_ADDR, Gctl);
 
-  MmioAnd32 (DWC3_GUSB2PHYCFG_ADDR, ~BIT8);
+  MmioWrite32 (DWC3_GRXTHRCFG_ADDR, 0U);
+  MmioAnd32 (DWC3_GUSB2PHYCFG_ADDR, ~(BIT8 | BIT6));
   MmioOr32 (DWC3_GUSB3PIPECTL_ADDR, (BIT10 | BIT27));
 
   /* Mask and clear Qualcomm QSCRATCH pwr_event_irq (GSI 0xA2) so inbox USBXHCI never sees wrapper events. */
@@ -1290,10 +1292,13 @@ IsUsbHostStateClean (
       (DWC3_GCTL_DSBLCLKGTNG | DWC3_GCTL_U2EXIT_LFPS)) {
     return FALSE;
   }
+  if (MmioRead32 (DWC3_GRXTHRCFG_ADDR) != 0U) {
+    return FALSE;
+  }
   if ((MmioRead32 (DWC3_DCTL_ADDR) & DWC3_DCTL_RUN_STOP) != 0U) {
     return FALSE;
   }
-  if ((MmioRead32 (DWC3_GUSB2PHYCFG_ADDR) & BIT8) != 0U) {
+  if ((MmioRead32 (DWC3_GUSB2PHYCFG_ADDR) & (BIT8 | BIT6)) != 0U) {
     return FALSE;
   }
   if ((MmioRead32 (DWC3_GUSB3PIPECTL_ADDR) & (BIT10 | BIT27)) != (BIT10 | BIT27)) {
@@ -1647,14 +1652,9 @@ EnsureUsbVbusSource (
     mUsbTel.VbusLocateStatus = 0U;
   }
 
-  if (mUsbPwrCtrl->SetVbusEn != NULL) {
-    Status = mUsbPwrCtrl->SetVbusEn (0U, TRUE);
-    mUsbTel.VbusEnStatus = (UINT32)Status;
-  }
-  if (mUsbPwrCtrl->SetVconnEn != NULL) {
-    Status = mUsbPwrCtrl->SetVconnEn (0U, TRUE);
-    mUsbTel.VconnEnStatus = (UINT32)Status;
-  }
+  /* Leave PM7550BA/ADSP Type-C hardware DRP in charge of VBUS/VCONN so passive peripherals never latch OTG boost. */
+  mUsbTel.VbusEnStatus  = 0x534B4950U;
+  mUsbTel.VconnEnStatus = 0x534B4950U;
   if (mUsbPwrCtrl->GetVbusSourceOK != NULL) {
     if (!EFI_ERROR (mUsbPwrCtrl->GetVbusSourceOK (0U, &VbusOk))) {
       mUsbTel.VbusSourceOk = VbusOk ? 1U : 0U;
