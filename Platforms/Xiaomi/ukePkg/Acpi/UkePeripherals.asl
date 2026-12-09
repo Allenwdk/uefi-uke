@@ -223,31 +223,6 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
         }
 
         //
-        // QUPv3_1 SE3 I2C (i2c@88c000: 4x foursemi,fs16xx smart speaker amps 0x34..0x37)
-        // DTS: reg <0x0088c000 0x4000>, GIC_SPI 0x249 -> GSI 0x269 (617)
-        //
-        Device (I2C9)
-        {
-            Name (_HID, "UKEI0009")
-            Name (_UID, 9)
-            Name (_DEP, Package () { \_SB.GIO0 })
-
-            Method (_STA, 0, NotSerialized)
-            {
-                Return (0x0F)
-            }
-
-            Name (_CRS, ResourceTemplate ()
-            {
-                Memory32Fixed (ReadWrite, 0x0088C000, 0x00004000)
-                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, ,, )
-                {
-                    0x00000269
-                }
-            })
-        }
-
-        //
         // QUPv3_1 SE4 I2C (i2c@890000: ktz8866@11, fm19511 ntag@57)
         // DTS: reg <0x00890000 0x4000>, GIC_SPI 0x24A -> GSI 0x26A (618)
         //
@@ -598,12 +573,13 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
         //
         // Stage 3: SM7675 AudioReach + 4x FourSemi FS19xx Speakers + WCD939x Mic PortCls WaveRT
         // Matched by clean-room driver drivers/uke-audio (ACPI\UKEA0001).
+        // uke-audio directly owns the I2C controller for the four speaker amplifiers.
         //
         Device (AUD0)
         {
             Name (_HID, "UKEA0001")
             Name (_UID, Zero)
-            Name (_DEP, Package () { \_SB.ADSP, \_SB.I2C9, \_SB.GIO0 })
+            Name (_DEP, Package () { \_SB.ADSP, \_SB.GIO0 })
 
             Method (_STA, 0, NotSerialized)
             {
