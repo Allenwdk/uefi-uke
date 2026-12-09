@@ -688,16 +688,16 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                 Memory32Fixed (ReadWrite, 0x0AC15000, 0x00001000)
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 0x1CA }
                 GpioIo (Exclusive, PullDefault, 0, 0, IoRestrictionOutputOnly,
-                        "\_SB.GIO0", 0, ResourceConsumer) { 14 }
+                        "\\_SB.GIO0", 0, ResourceConsumer) { 14 }
                 GpioIo (Exclusive, PullDefault, 0, 0, IoRestrictionOutputOnly,
-                        "\_SB.GIO0", 0, ResourceConsumer) { 79 }
+                        "\\_SB.GIO0", 0, ResourceConsumer) { 79 }
                 I2cSerialBusV2 (0x0010, ControllerInitiated, 0x00061A80,
-                                AddressingMode7Bit, "\_SB.I2C8",
+                                AddressingMode7Bit, "\\_SB.I2C8",
                                 0, ResourceConsumer, , Exclusive)
                 GpioIo (Exclusive, PullDefault, 0, 0, IoRestrictionOutputOnly,
-                        "\_SB.GIO0", 0, ResourceConsumer) { 3 }
+                        "\\_SB.GIO0", 0, ResourceConsumer) { 3 }
                 GpioIo (Exclusive, PullDefault, 0, 0, IoRestrictionOutputOnly,
-                        "\_SB.GIO0", 0, ResourceConsumer) { 160 }
+                        "\\_SB.GIO0", 0, ResourceConsumer) { 160 }
             })
         }
 }
