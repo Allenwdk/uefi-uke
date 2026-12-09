@@ -427,6 +427,11 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                 Memory32Fixed (ReadWrite, 0x0C42D000, 0x00004000)
                 Memory32Fixed (ReadWrite, 0x0C440000, 0x00080000)
                 Memory32Fixed (ReadWrite, 0x0C500000, 0x00400000)
+                Memory32Fixed (ReadWrite, 0x0C4C0000, 0x00010000)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, ,, )
+                {
+                    0x00000201
+                }
             })
         }
 
