@@ -10,6 +10,7 @@ FILE FREEFORM = 7E374E25-8E01-4FEE-87F2-390C23C606CD {
   SECTION RAW = ukePkg/Acpi/UkePeripherals.aml
   SECTION RAW = ukePkg/Acpi/UkeUsb.aml
   SECTION RAW = ukePkg/Acpi/UkeUfs.aml
+  # CPU CPPC and optional ACPI-native WFI for the eight Palawan ACPI0007 devices.
   SECTION RAW = ukePkg/Acpi/UkeCpuCppc_amu.aml
   SECTION RAW = ukePkg/Acpi/PPTT.aml
   SECTION RAW = Palawan/FACP.aml

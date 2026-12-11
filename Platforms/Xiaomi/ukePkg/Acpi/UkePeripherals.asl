@@ -421,6 +421,12 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                 Return (0x0F)
             }
 
+#ifdef UKE_EXPERIMENTAL_SPMI_WAKE
+            // Stock uke DTB: periph_irq -> PDC pin 1 -> SPI 0x1E1 -> GSIV 0x201.
+            // The lab D0 wake resource keeps the peer SPMI bus accessible.
+            Name (_S0W, Zero)
+#endif
+
             Name (_CRS, ResourceTemplate ()
             {
                 Memory32Fixed (ReadWrite, 0x0C400000, 0x00003000)
@@ -428,7 +434,11 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                 Memory32Fixed (ReadWrite, 0x0C440000, 0x00080000)
                 Memory32Fixed (ReadWrite, 0x0C500000, 0x00400000)
                 Memory32Fixed (ReadWrite, 0x0C4C0000, 0x00010000)
+#ifdef UKE_EXPERIMENTAL_SPMI_WAKE
+                Interrupt (ResourceConsumer, Level, ActiveHigh, ExclusiveAndWake, ,, )
+#else
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, ,, )
+#endif
                 {
                     0x00000201
                 }
