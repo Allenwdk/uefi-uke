@@ -9,7 +9,6 @@ FILE FREEFORM = 7E374E25-8E01-4FEE-87F2-390C23C606CD {
   SECTION RAW = ukePkg/Acpi/UkeSsdtEmpty.aml
   SECTION RAW = ukePkg/Acpi/UkePeripherals.aml
   SECTION RAW = ukePkg/Acpi/UkeUsb.aml
-  SECTION RAW = ukePkg/Acpi/UkeSensorHubRev57.aml
   SECTION RAW = ukePkg/Acpi/UkeUfs.aml
   SECTION RAW = ukePkg/Acpi/UkeCpuCppc_amu.aml
   SECTION RAW = ukePkg/Acpi/PPTT.aml
