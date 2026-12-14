@@ -10,8 +10,40 @@ DefinitionBlock ("UkeCpuCppc_amu.aml", "SSDT", 2, "UKEWOA", "UKECPU  ", 1)
     External (\_SB.CPU6, DeviceObj)
     External (\_SB.CPU7, DeviceObj)
 
+#ifdef UKE_NATIVE_WFI_LPI
+    // Lab-only ACPI-native FFH WFI on the eight original ACPI0007 devices.
+    // Normal images leave the idle topology to the PEP PPM callbacks.
+    Scope (\_SB)
+    {
+        Name (ULPI, Package ()
+        {
+            Zero, // Revision
+            Zero, // Level ID
+            One,  // State count
+            Package ()
+            {
+                One,  // Minimum residency, us
+                One,  // Worst-case wake latency, us
+                One,  // Enabled
+                Zero, // Retain architectural context and local timer
+                Zero, // No residency counter
+                Zero, // No parent state enabled by this entry
+                ResourceTemplate () { Register (FFixedHW, 0x20, 0, 0xFFFFFFFF, 0x03) },
+                ResourceTemplate () { Register (SystemMemory, 0, 0, 0) },
+                ResourceTemplate () { Register (SystemMemory, 0, 0, 0) },
+                "WFI"
+            }
+        })
+    }
+
+#endif
+
     Scope (\_SB.CPU0)
     {
+#ifdef UKE_NATIVE_WFI_LPI
+        Method (_LPI, 0, NotSerialized) { Return (\_SB.ULPI) }
+#endif
+
         Name (_PSD, Package (0x01)
         {
             Package (0x05) { 0x05, 0x00, 0x00, 0xFE, 0x03 }
@@ -46,6 +78,10 @@ DefinitionBlock ("UkeCpuCppc_amu.aml", "SSDT", 2, "UKEWOA", "UKECPU  ", 1)
 
     Scope (\_SB.CPU1)
     {
+#ifdef UKE_NATIVE_WFI_LPI
+        Method (_LPI, 0, NotSerialized) { Return (\_SB.ULPI) }
+#endif
+
         Name (_PSD, Package (0x01)
         {
             Package (0x05) { 0x05, 0x00, 0x00, 0xFE, 0x03 }
@@ -80,6 +116,10 @@ DefinitionBlock ("UkeCpuCppc_amu.aml", "SSDT", 2, "UKEWOA", "UKECPU  ", 1)
 
     Scope (\_SB.CPU2)
     {
+#ifdef UKE_NATIVE_WFI_LPI
+        Method (_LPI, 0, NotSerialized) { Return (\_SB.ULPI) }
+#endif
+
         Name (_PSD, Package (0x01)
         {
             Package (0x05) { 0x05, 0x00, 0x00, 0xFE, 0x03 }
@@ -114,6 +154,10 @@ DefinitionBlock ("UkeCpuCppc_amu.aml", "SSDT", 2, "UKEWOA", "UKECPU  ", 1)
 
     Scope (\_SB.CPU3)
     {
+#ifdef UKE_NATIVE_WFI_LPI
+        Method (_LPI, 0, NotSerialized) { Return (\_SB.ULPI) }
+#endif
+
         Name (_PSD, Package (0x01)
         {
             Package (0x05) { 0x05, 0x00, 0x01, 0xFE, 0x04 }
@@ -148,6 +192,10 @@ DefinitionBlock ("UkeCpuCppc_amu.aml", "SSDT", 2, "UKEWOA", "UKECPU  ", 1)
 
     Scope (\_SB.CPU4)
     {
+#ifdef UKE_NATIVE_WFI_LPI
+        Method (_LPI, 0, NotSerialized) { Return (\_SB.ULPI) }
+#endif
+
         Name (_PSD, Package (0x01)
         {
             Package (0x05) { 0x05, 0x00, 0x01, 0xFE, 0x04 }
@@ -182,6 +230,10 @@ DefinitionBlock ("UkeCpuCppc_amu.aml", "SSDT", 2, "UKEWOA", "UKECPU  ", 1)
 
     Scope (\_SB.CPU5)
     {
+#ifdef UKE_NATIVE_WFI_LPI
+        Method (_LPI, 0, NotSerialized) { Return (\_SB.ULPI) }
+#endif
+
         Name (_PSD, Package (0x01)
         {
             Package (0x05) { 0x05, 0x00, 0x01, 0xFE, 0x04 }
@@ -216,6 +268,10 @@ DefinitionBlock ("UkeCpuCppc_amu.aml", "SSDT", 2, "UKEWOA", "UKECPU  ", 1)
 
     Scope (\_SB.CPU6)
     {
+#ifdef UKE_NATIVE_WFI_LPI
+        Method (_LPI, 0, NotSerialized) { Return (\_SB.ULPI) }
+#endif
+
         Name (_PSD, Package (0x01)
         {
             Package (0x05) { 0x05, 0x00, 0x01, 0xFE, 0x04 }
@@ -250,6 +306,10 @@ DefinitionBlock ("UkeCpuCppc_amu.aml", "SSDT", 2, "UKEWOA", "UKECPU  ", 1)
 
     Scope (\_SB.CPU7)
     {
+#ifdef UKE_NATIVE_WFI_LPI
+        Method (_LPI, 0, NotSerialized) { Return (\_SB.ULPI) }
+#endif
+
         Name (_PSD, Package (0x01)
         {
             Package (0x05) { 0x05, 0x00, 0x02, 0xFE, 0x01 }
