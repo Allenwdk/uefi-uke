@@ -210,7 +210,7 @@ DefinitionBlock ("UkeUsb.aml", "SSDT", 2, "XIAOMI", "UKEUSB", 1)
                             {
                                 // Post-HCRST DWC3 quirk & QSCRATCH IRQ mask restore (called by USBXHCI)
                                 Store (0x00000000, GRXT)
-                                Store (Or (And (GCTL, 0xFFFFCFFF), 0x00001060), GCTL)
+                                Store (Or (And (GCTL, 0xFFFFCFFF), 0x00001005), GCTL)
                                 Store (And (GU2P, 0xFFFFFEBF), GU2P)
                                 Store (Or (GU3P, 0x08000400), GU3P)
                                 Store (0x00000000, QIMK)
