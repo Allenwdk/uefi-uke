@@ -39,10 +39,26 @@ SetWinloadProtection (
   );
 
 EFI_STATUS
+LocateWinloadInMemoryMap (
+  IN  CONST VOID            *MapBuffer,
+  IN  UINTN                  MapSize,
+  IN  UINTN                  DescriptorSize,
+  IN  EFI_PHYSICAL_ADDRESS   EbsReturnAddress,
+  OUT EFI_PHYSICAL_ADDRESS  *Base,
+  OUT UINTN                 *Length
+  );
+
+EFI_STATUS
 LocateWinloadMemoryRange (
-  IN  EFI_PHYSICAL_ADDRESS  fwpKernelSetupPhase1,
+  IN  EFI_PHYSICAL_ADDRESS  EbsReturnAddress,
   OUT EFI_PHYSICAL_ADDRESS *Base,
   OUT UINTN                *Length
+  );
+
+VOID
+GetEbsScratchMemoryMapBuffer (
+  OUT VOID  **Buffer,
+  OUT UINTN  *BufferSize
   );
 
 EFI_STATUS

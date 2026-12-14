@@ -9,9 +9,11 @@
 #define _WIN_LOAD_H_
 
 //
-// FWP Scan Limit
+// Valid Winload/Winresume PE/COFF Image Size Bounds
 //
-#define MAX_FWP_SCAN_LENGTH 0x300000
+#define MIN_WINLOAD_IMAGE_SIZE  0x1000
+#define MAX_WINLOAD_IMAGE_SIZE  0x1000000
+#define MAX_FWP_SCAN_LENGTH     MAX_WINLOAD_IMAGE_SIZE
 
 //
 // Windows Semester Data
