@@ -31,6 +31,8 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
             Name (_CRS, ResourceTemplate ()
             {
                 Memory32Fixed (ReadWrite, 0x0F100000, 0x000B3000)
+                // TLMM's runtime summary is a direct SPI. Wake uses per-pin
+                // PDC routes, so do not mark every GPIO as a wake source.
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Shared, ,, )
                 {
                     0x000000F0
@@ -184,6 +186,7 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
             {
                 Name (_HID, "UKEK0001")
                 Name (_UID, Zero)
+                Name (_S0W, Zero)
                 Name (_DEP, Package () { \_SB.GIO0, \_SB.I2C3 })
 
                 Method (_STA, 0, NotSerialized)
@@ -203,8 +206,8 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                         ResourceConsumer,
                         ,
                     )
-                    // irq_pin = GPIO 116 (0x74, flags 0x2001 Rising Edge)
-                    GpioInt (Edge, ActiveHigh, Exclusive, PullNone, 0, "\\_SB.GIO0", 0, ResourceConsumer, , )
+                    // Keep the sole interrupt at resource 1, rising edge.
+                    GpioInt (Edge, ActiveHigh, ExclusiveAndWake, PullNone, 0, "\\_SB.GIO0", 0, ResourceConsumer, , )
                     {
                         116
                     }
@@ -330,6 +333,7 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
         {
             Name (_HID, "UKEU0001")
             Name (_UID, Zero)
+            Name (_S0W, Zero)
             Name (_DEP, Package () { \_SB.GIO0, \_SB.I2C0 })
 
             Method (_STA, 0, NotSerialized)
@@ -353,6 +357,13 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                 {
                     119
                 }
+
+                // Keep I2C and reset at 0/1. USBP resources 2/3/4 are PHY
+                // IRQs 0/1/2 (DP, DM, SS). uke-usb-phy currently skips
+                // non-connection resources. Arming these requires its ISR.
+                Interrupt (ResourceConsumer, Edge, ActiveHigh, ExclusiveAndWake) { 0x0000020E }
+                Interrupt (ResourceConsumer, Edge, ActiveHigh, ExclusiveAndWake) { 0x0000020F }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, ExclusiveAndWake) { 0x00000211 }
             })
         }
 
@@ -421,11 +432,9 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                 Return (0x0F)
             }
 
-#ifdef UKE_EXPERIMENTAL_SPMI_WAKE
-            // Stock uke DTB: periph_irq -> PDC pin 1 -> SPI 0x1E1 -> GSIV 0x201.
-            // The lab D0 wake resource keeps the peer SPMI bus accessible.
+            // PMIC PON and RTC share periph_irq (PDC 1 -> SPI 0x1E1).
+            // The arbiter and its passive ISR need D0 to service the line.
             Name (_S0W, Zero)
-#endif
 
             Name (_CRS, ResourceTemplate ()
             {
@@ -434,11 +443,7 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                 Memory32Fixed (ReadWrite, 0x0C440000, 0x00080000)
                 Memory32Fixed (ReadWrite, 0x0C500000, 0x00400000)
                 Memory32Fixed (ReadWrite, 0x0C4C0000, 0x00010000)
-#ifdef UKE_EXPERIMENTAL_SPMI_WAKE
                 Interrupt (ResourceConsumer, Level, ActiveHigh, ExclusiveAndWake, ,, )
-#else
-                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, ,, )
-#endif
                 {
                     0x00000201
                 }
@@ -667,9 +672,6 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
             Name (_HID, "UKEP0001")
             Name (_UID, 0)
             Name (_STA, 0x0F)
-            Name (_CRS, ResourceTemplate ()
-            {
-            })
         }
 
         // QUPv3_1 SE0 I2C (i2c@0x00880000) used by the front camera and its EEPROM
