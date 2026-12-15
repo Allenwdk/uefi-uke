@@ -17,8 +17,8 @@ git -C "${ROOT}/Mu_Basecore" apply --check --ignore-whitespace "${PATCH_DIR}/Bas
 git -C "${ROOT}/Mu_Basecore" apply --ignore-whitespace "${PATCH_DIR}/Basecore-uke.patch"
 
 echo "[uke] Compiling ukePkg ACPI ASL tables with iasl..."
-for asl in UkeSsdtEmpty.asl UkeUfs.asl UkeUsb.asl UkeSensorHubRev57.asl UkePeripherals.asl UkeCpuCppc_amu.asl; do
-    iasl -p "${ACPI_DIR}/${asl%.asl}" "${ACPI_DIR}/${asl}"
+for asl in "$ACPI_DIR"/Uke*.asl; do
+    iasl -we -p "${asl%.asl}" "$asl"
 done
 
 echo "[uke] Generating SM7675 PPTT.aml..."

@@ -18,6 +18,7 @@ import tempfile
 from pathlib import Path
 
 ACPI_DIR = Path(__file__).resolve().parent
+CLUSTER_UID = 0x10  # UkeDsdt.asl, ACPI0010
 
 
 def _validate_output_path(raw_path: str) -> Path:
@@ -53,7 +54,7 @@ def acpi_checksum(table: bytearray) -> bytes:
     return bytes(table)
 
 
-def build_pptt(cfg: dict[str, int]) -> bytes:
+def build_pptt(cfg: dict[str, int], *, clustered: bool) -> bytes:
     buf = bytearray(36)
     cache_id_seq = 1
 
@@ -84,7 +85,9 @@ def build_pptt(cfg: dict[str, int]) -> bytes:
         return off
 
     l3_off = add_cache(cfg["l3_kb"], cfg["l3_ways"], cfg["l3_line"], 2, 0)
-    pkg0_off = add_proc(0x01, 0, 0, [l3_off])
+    # ACPI 6.4 5.2.29.1 requires a valid ID for a matching namespace
+    # container. The shared A520 L2 node has no separate power domain.
+    pkg0_off = add_proc(0x03 if clustered else 0x01, 0, CLUSTER_UID if clustered else 0, [l3_off])
 
     l2_pair_off = add_cache(cfg["a520_l2_pair_kb"], cfg["a520_l2_pair_ways"], cfg["a520_l2_pair_line"], 2, 0)
     a520_pair_off = add_proc(0x00, pkg0_off, 0, [l2_pair_off])
@@ -118,20 +121,40 @@ def build_pptt(cfg: dict[str, int]) -> bytes:
     return acpi_checksum(buf)
 
 
-def verify_pptt(pptt: bytes) -> None:
+def verify_pptt(pptt: bytes, *, clustered: bool) -> None:
     if pptt[:4] != b"PPTT" or sum(pptt) % 256 != 0:
         raise ValueError("Invalid PPTT signature or checksum")
     length, rev = struct.unpack_from("<IB", pptt, 4)
     if length != len(pptt) or rev != 3:
         raise ValueError(f"Unexpected PPTT length/rev: {length}/{rev}")
 
+    leaves = []
+    containers = []
+    offset = 36
+    while offset < length:
+        kind, size = struct.unpack_from("<BB", pptt, offset)
+        if size < 4 or offset + size > length:
+            raise ValueError(f"Invalid PPTT structure size {size} at {offset}")
+        if kind == 0:
+            flags, parent, uid = struct.unpack_from("<III", pptt, offset + 4)
+            if flags & 0x02:  # ACPI Processor ID valid
+                if flags & 0x08:
+                    leaves.append(uid)
+                else:
+                    containers.append((parent, uid))
+        offset += size
+    if leaves != list(range(8)) or containers != ([(0, CLUSTER_UID)] if clustered else []):
+        raise ValueError(f"Invalid PPTT processor IDs: {leaves}, containers: {containers}")
+
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("-o", "--out", default=str(ACPI_DIR / "PPTT.aml"))
+    ap.add_argument("--lpi-stage", type=int, choices=range(5), default=1)
     args = ap.parse_args()
-    data = build_pptt(DEFAULT_CACHE_CFG)
-    verify_pptt(data)
+    clustered = args.lpi_stage >= 3
+    data = build_pptt(DEFAULT_CACHE_CFG, clustered=clustered)
+    verify_pptt(data, clustered=clustered)
     out = _validate_output_path(args.out)
     out.write_bytes(data)
     print(f"Wrote {out} ({len(data)} bytes)")

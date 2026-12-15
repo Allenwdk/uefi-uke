@@ -7,12 +7,17 @@ if [[ $# != 3 ]]; then
   exit 2
 fi
 
+UKE_LPI_STAGE="${UKE_LPI_STAGE-1}"
+if [[ ! "$UKE_LPI_STAGE" =~ ^[0-4]$ ]]; then
+  printf 'UKE_LPI_STAGE must be a single digit from 0 to 4\n' >&2
+  exit 2
+fi
+
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 inputs="$(realpath -- "$1")"
 host="$(realpath -- "$2")"
 out="$(mkdir -p -- "$3" && realpath -- "$3")"
 base_tools="$host/uefi-basetools-cfb9372/BaseTools"
-iasl="$host/usr/bin/iasl"
 pkg=Platforms/Xiaomi/ukePkg
 build_id=uke-muxyang-9d18f38-resetfix-rel
 base_revision=9d18f3827a4b0d48da734f08f5129699e94d2847
@@ -66,24 +71,36 @@ cp "$base_tools/Conf/build_rule.template" "$CONF_PATH/build_rule.txt"
 sed '/^DEFINE CLANGPDB_ALL_CC_FLAGS /s/ -fno-stack-protector/ -Wno-error=unused-but-set-variable -fno-stack-protector/' \
   "$base_tools/Conf/tools_def.template" > "$CONF_PATH/tools_def.txt"
 
-for asl in "$pkg"/Acpi/Uke*.asl; do
-  flags=(-we)
-  if [[ "$asl" == */UkePeripherals.asl ]]; then flags+=(-vx 3150); fi
-  "$iasl" "${flags[@]}" -p "${asl%.asl}" "$asl"
-done
-python3 "$pkg/Acpi/gen_pptt.py"
-sha256sum "$pkg/Acpi/"*.aml
-
 {
   printf 'Source revision: %s\n' "$revision"
   printf 'SOURCE_DATE_EPOCH=%s\n' "$SOURCE_DATE_EPOCH"
+  printf 'UKE_LPI_STAGE=%s\n' "$UKE_LPI_STAGE"
+  if (( UKE_LPI_STAGE >= 3 )); then
+    printf 'Cluster topology requires a PEP that accepts \\_SB.CLUS.CPUn BIOS paths.\n'
+  fi
+  for asl in "$pkg"/Acpi/Uke*.asl; do
+    source_asl="$asl"
+    case "$asl" in
+      */UkeDsdt.asl|*/UkeCpuCppc_amu.asl)
+        # iASL -D defines symbols without values. Use Clang for numeric stages.
+        source_asl="$work/${asl##*/}"
+        clang -E -P -x c -DUKE_LPI_STAGE="$UKE_LPI_STAGE" "$asl" -o "$source_asl"
+        ;;
+    esac
+    "$host/usr/bin/iasl" -we -p "${asl%.asl}" "$source_asl"
+  done
+  python3 "$pkg/Acpi/gen_pptt.py" --lpi-stage "$UKE_LPI_STAGE"
+  sha256sum "$pkg/Acpi/"*.aml
+} 2>&1 | tee "$out/uefi-build.log"
+
+{
   clang --version
   lld-link --version
   build -p "$pkg/uke.dsc" -a AARCH64 -b RELEASE -t CLANGPDB -n "${UKE_BUILD_JOBS:-12}" \
     -D FD_BASE=0xd6500000 -D FD_SIZE=0x300000 -D FD_BLOCKS=768 \
     -D ENABLE_SECUREBOOT=0 -D DEVICE_MODEL=uke -D MEMORY_PROTECTION=TRUE -D SHIP_MODE=FALSE \
     -D "BUILDID_STRING=$build_id"
-} > "$out/uefi-build.log" 2>&1
+} >> "$out/uefi-build.log" 2>&1
 
 fd=Build/ukePkg/RELEASE_CLANGPDB/FV/SILICIUM_UEFI.fd
 make -C BootShim REQUIRES_KERNEL_HEADER=1 FD_BASE=0xd6500000 FD_SIZE=0x300000
@@ -95,5 +112,8 @@ image=UEFI-uke-wave2-usbc.img
 python3 Resources/Scripts/mkbootimg.py --kernel kernel --ramdisk Resources/ramdisk --header_version 4 -o "$image"
 cp "$fd" "$out/uefi.fd"
 cp "$image" "$out/"
-cp "$pkg/Acpi/UkeUsb.aml" "$out/"
-(cd "$out" && sha256sum uefi.fd "$image" UkeUsb.aml > SHA256SUMS)
+tables=(UkeDsdt.aml UkeSsdtEmpty.aml UkePeripherals.aml UkeUsb.aml UkeUfs.aml UkeCpuCppc_amu.aml PPTT.aml)
+for table in "${tables[@]}"; do
+  cp "$pkg/Acpi/$table" "$out/"
+done
+(cd "$out" && sha256sum uefi.fd "$image" "${tables[@]}" > SHA256SUMS)

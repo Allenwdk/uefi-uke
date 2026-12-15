@@ -5,12 +5,12 @@ FILE FREEFORM = 7E374E25-8E01-4FEE-87F2-390C23C606CD {
 !if $(ENABLE_SECUREBOOT) == 0
 # SECTION RAW = Palawan/DBG2.aml
 !endif
-  SECTION RAW = Palawan/DSDT_minimal.aml
+  SECTION RAW = ukePkg/Acpi/UkeDsdt.aml
   SECTION RAW = ukePkg/Acpi/UkeSsdtEmpty.aml
   SECTION RAW = ukePkg/Acpi/UkePeripherals.aml
   SECTION RAW = ukePkg/Acpi/UkeUsb.aml
   SECTION RAW = ukePkg/Acpi/UkeUfs.aml
-  # CPU CPPC and optional ACPI-native WFI for the eight Palawan ACPI0007 devices.
+  # CPPC scopes follow the processor hierarchy selected in UkeDsdt.
   SECTION RAW = ukePkg/Acpi/UkeCpuCppc_amu.aml
   SECTION RAW = ukePkg/Acpi/PPTT.aml
   SECTION RAW = Palawan/FACP.aml
