@@ -22,9 +22,13 @@ pkg=Platforms/Xiaomi/ukePkg
 build_id=uke-muxyang-9d18f38-resetfix-rel
 base_revision=9d18f3827a4b0d48da734f08f5129699e94d2847
 revision="$(git -C "$root" rev-parse HEAD)"
-work="$(mktemp -d "${TMPDIR:-/tmp}/uke-wave2-build.XXXXXXXX")"
+# The archive and EDK II objects can exceed the host's /tmp quota.
+scratch="${TMPDIR:-$root/Build}"
+mkdir -p -- "$scratch"
+work="$(mktemp -d "$(realpath -- "$scratch")/uke-wave2-build.XXXXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 
+export TMPDIR="$work"
 export LC_ALL=C PYTHONHASHSEED=0
 export SOURCE_DATE_EPOCH="$(git -C "$root" show -s --format=%ct "$base_revision")"
 export PATH="$host/usr/bin:$base_tools/BinWrappers/PosixLike:$base_tools/Source/C/bin:$PATH"
