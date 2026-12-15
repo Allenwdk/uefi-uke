@@ -43,7 +43,7 @@ DefinitionBlock ("UkeDsdt.aml", "DSDT", 2, "UKEWOA", "SM7675", 1)
                 STAT = 0x04  // Unknown UUID, preserve capabilities
                 Return (Arg3)
             }
-            If ((Arg2 != 2) || (SizeOf (Arg3) != 8))
+            If ((Arg2 < 2) || (SizeOf (Arg3) < 8))
             {
                 STAT = 0x02  // Malformed platform capabilities buffer
                 Return (Arg3)
@@ -72,48 +72,47 @@ DefinitionBlock ("UkeDsdt.aml", "DSDT", 2, "UKEWOA", "SM7675", 1)
         // includes the local generic timer. Bit 1 is external trace loss.
         // Only rail-pc can enable parent states. Timings in microseconds
         // are minimum residency and conservative entry + exit latency.
-        Name (NCTR, ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) })
-        Name (CWFI, Package ()
-        {
-            One, One, One, Zero, Zero, Zero,
-            ResourceTemplate () { Register (FFixedHW, 32, 0, 0xFFFFFFFF, 3) },
-            NCTR, NCTR, "WFI"
-        })
-#if UKE_LPI_STAGE >= 1
-        Name (PC03, ResourceTemplate () { Register (FFixedHW, 32, 0, 0x40000003, 3) })
-#endif
-#if UKE_LPI_STAGE >= 2
-        Name (PC04, ResourceTemplate () { Register (FFixedHW, 32, 0, 0x40000004, 3) })
-#endif
+        // All nested Packages and ResourceTemplates must expand inline in AML:
+        // Windows fxppm.sys AcpiParseLpiObject rejects unresolved NameString
+        // references inside static Package() objects.
+#define UKE_NCTR ResourceTemplate () { Register (SystemMemory, 0, 0, 0, 0) }
+#define UKE_CWFI Package () \
+        { \
+            One, One, One, Zero, Zero, Zero, \
+            ResourceTemplate () { Register (FFixedHW, 32, 0, 0xFFFFFFFF, 3) }, \
+            UKE_NCTR, UKE_NCTR, "WFI" \
+        }
+#define UKE_PC03 ResourceTemplate () { Register (FFixedHW, 32, 0, 0x40000003, 3) }
+#define UKE_PC04 ResourceTemplate () { Register (FFixedHW, 32, 0, 0x40000004, 3) }
 
         Name (SLPI, Package ()
         {
-            Zero, Zero, CORE_STATES, CWFI,
+            Zero, Zero, CORE_STATES, UKE_CWFI,
 #if UKE_LPI_STAGE >= 1
-            Package () { 3200, 1150, One, One, Zero, Zero, PC03, NCTR, NCTR, "pc" },
+            Package () { 3200, 1150, One, One, Zero, Zero, UKE_PC03, UKE_NCTR, UKE_NCTR, "pc" },
 #endif
 #if UKE_LPI_STAGE >= 2
-            Package () { 6700, 1300, One, One, Zero, PARENT_STATES, PC04, NCTR, NCTR, "rail-pc" }
+            Package () { 6700, 1300, One, One, Zero, PARENT_STATES, UKE_PC04, UKE_NCTR, UKE_NCTR, "rail-pc" }
 #endif
         })
         Name (GLPI, Package ()
         {
-            Zero, Zero, CORE_STATES, CWFI,
+            Zero, Zero, CORE_STATES, UKE_CWFI,
 #if UKE_LPI_STAGE >= 1
-            Package () { 4011, 1500, One, One, Zero, Zero, PC03, NCTR, NCTR, "pc" },
+            Package () { 4011, 1500, One, One, Zero, Zero, UKE_PC03, UKE_NCTR, UKE_NCTR, "pc" },
 #endif
 #if UKE_LPI_STAGE >= 2
-            Package () { 7951, 1600, One, One, Zero, PARENT_STATES, PC04, NCTR, NCTR, "rail-pc" }
+            Package () { 7951, 1600, One, One, Zero, PARENT_STATES, UKE_PC04, UKE_NCTR, UKE_NCTR, "rail-pc" }
 #endif
         })
         Name (PLPI, Package ()
         {
-            Zero, Zero, CORE_STATES, CWFI,
+            Zero, Zero, CORE_STATES, UKE_CWFI,
 #if UKE_LPI_STAGE >= 1
-            Package () { 6230, 1650, One, One, Zero, Zero, PC03, NCTR, NCTR, "pc" },
+            Package () { 6230, 1650, One, One, Zero, Zero, UKE_PC03, UKE_NCTR, UKE_NCTR, "pc" },
 #endif
 #if UKE_LPI_STAGE >= 2
-            Package () { 7480, 1850, One, One, Zero, PARENT_STATES, PC04, NCTR, NCTR, "rail-pc" }
+            Package () { 7480, 1850, One, One, Zero, PARENT_STATES, UKE_PC04, UKE_NCTR, UKE_NCTR, "rail-pc" }
 #endif
         })
 
@@ -135,20 +134,20 @@ DefinitionBlock ("UkeDsdt.aml", "DSDT", 2, "UKEWOA", "SM7675", 1)
                 {
                     9144, 3100, One, One, Zero, Zero,
                     ResourceTemplate () { Register (FFixedHW, 32, 0, 0x41000044, 3) },
-                    NCTR, NCTR, "l3-off"
+                    UKE_NCTR, UKE_NCTR, "l3-off"
                 },
 #if UKE_LPI_STAGE == 4
                 Package ()
                 {
                     8550, 4362, One, One, Zero, Zero,
                     ResourceTemplate () { Register (FFixedHW, 32, 0, 0x41001344, 3) },
-                    NCTR, NCTR, "cx-ret"
+                    UKE_NCTR, UKE_NCTR, "cx-ret"
                 },
                 Package ()
                 {
                     10150, 7200, One, One, Zero, Zero,
                     ResourceTemplate () { Register (FFixedHW, 32, 0, 0x4100B344, 3) },
-                    NCTR, NCTR, "llcc-off"
+                    UKE_NCTR, UKE_NCTR, "llcc-off"
                 }
 #endif
             })
