@@ -94,6 +94,7 @@ sed '/^DEFINE CLANGPDB_ALL_CC_FLAGS /s/ -fno-stack-protector/ -Wno-error=unused-
     "$host/usr/bin/iasl" -we -p "${asl%.asl}" "$source_asl"
   done
   python3 "$pkg/Acpi/gen_pptt.py" --lpi-stage "$UKE_LPI_STAGE"
+  python3 "$pkg/Acpi/gen_gtdt.py"
   sha256sum "$pkg/Acpi/"*.aml
 } 2>&1 | tee "$out/uefi-build.log"
 
@@ -116,7 +117,7 @@ image=UEFI-uke-wave2-usbc.img
 python3 Resources/Scripts/mkbootimg.py --kernel kernel --ramdisk Resources/ramdisk --header_version 4 -o "$image"
 cp "$fd" "$out/uefi.fd"
 cp "$image" "$out/"
-tables=(UkeDsdt.aml UkeSsdtEmpty.aml UkePeripherals.aml UkeUsb.aml UkeUfs.aml UkeCpuCppc_amu.aml PPTT.aml)
+tables=(UkeDsdt.aml UkeSsdtEmpty.aml UkePeripherals.aml UkeUsb.aml UkeUfs.aml UkeCpuCppc_amu.aml PPTT.aml UkeGtdt.aml)
 for table in "${tables[@]}"; do
   cp "$pkg/Acpi/$table" "$out/"
 done
