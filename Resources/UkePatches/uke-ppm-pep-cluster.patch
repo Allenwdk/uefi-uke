@@ -1,0 +1,62 @@
+SPDX-License-Identifier: MIT
+Target: uke-woa-repository, drivers/uke-ppm-pep (cb991207)
+
+diff --git a/drivers/uke-ppm-pep/src/uke_epss_hw.c b/drivers/uke-ppm-pep/src/uke_epss_hw.c
+index 8bfbf6a1..c81f171b 100644
+--- a/drivers/uke-ppm-pep/src/uke_epss_hw.c
++++ b/drivers/uke-ppm-pep/src/uke_epss_hw.c
+@@ -103,4 +103,6 @@ uke_bool UkeEpssParseDeviceIdCpuIndex(
+ {
+     static const char kAcpiSbCpu[] = "\\_SB.CPU";
++    static const char kClusterCpu[] = "\\_SB.CLUS.CPU";
++    static const char kProcessorId[] = "ACPI\\ACPI0007\\";
+     static const char kPnpPrefix[] = "ACPI\\QUALCOMM_-_ARMV8_";
+     uke_size effectiveLen;
+@@ -124,7 +126,10 @@ uke_bool UkeEpssParseDeviceIdCpuIndex(
+     }
+
+-    /* Form 1: \_SB.CPU0 .. \_SB.CPU7 */
+-    if (effectiveLen == 9U && MatchPrefixAscii16(chars, effectiveLen, 0U, kAcpiSbCpu)) {
+-        uke_u16 digit = chars[8];
++    /* Match only the two firmware paths and per-UID processor instances.
++     * Each sizeof includes the NUL, taking the place of one ASCII digit. */
++    if ((effectiveLen == sizeof(kAcpiSbCpu) && MatchPrefixAscii16(chars, effectiveLen, 0U, kAcpiSbCpu)) ||
++        (effectiveLen == sizeof(kClusterCpu) && MatchPrefixAscii16(chars, effectiveLen, 0U, kClusterCpu)) ||
++        (effectiveLen == sizeof(kProcessorId) && MatchPrefixAscii16(chars, effectiveLen, 0U, kProcessorId))) {
++        uke_u16 digit = chars[effectiveLen - 1U];
+         if (digit >= (uke_u16)'0' && digit <= (uke_u16)'7') {
+             *outCpuIndex = (uke_u32)(digit - (uke_u16)'0');
+diff --git a/drivers/uke-ppm-pep/tests/uke_ppm_pep_host_test.c b/drivers/uke-ppm-pep/tests/uke_ppm_pep_host_test.c
+index 0e8fbe08..87c036f1 100644
+--- a/drivers/uke-ppm-pep/tests/uke_ppm_pep_host_test.c
++++ b/drivers/uke-ppm-pep/tests/uke_ppm_pep_host_test.c
+@@ -55,4 +55,12 @@ static void TestDeviceIdParsing(void)
+         assert(cpu == i);
+
++        snprintf(s, sizeof(s), "\\_SB.CLUS.CPU%u", i);
++        len = ToUtf16(s, buf, 128U);
++        assert(UkeEpssParseDeviceIdCpuIndex(buf, len, &cpu) && cpu == i);
++
++        snprintf(s, sizeof(s), "ACPI\\ACPI0007\\%u", i);
++        len = ToUtf16(s, buf, 128U);
++        assert(UkeEpssParseDeviceIdCpuIndex(buf, len, &cpu) && cpu == i);
++
+         snprintf(s, sizeof(s), "ACPI\\QUALCOMM_-_ARMV8_(64-BIT)_FAMILY_8_MODEL_D80_REVISION___1\\%u", i);
+         len = ToUtf16(s, buf, 128U);
+@@ -66,4 +74,16 @@ static void TestDeviceIdParsing(void)
+
+     /* Negative cases */
++    len = ToUtf16("\\_SB.CLUS.CPU8", buf, 128U);
++    assert(!UkeEpssParseDeviceIdCpuIndex(buf, len, &cpu));
++
++    len = ToUtf16("\\_SB.CLUS.CPU01", buf, 128U);
++    assert(!UkeEpssParseDeviceIdCpuIndex(buf, len, &cpu));
++
++    len = ToUtf16("ACPI\\ACPI0007", buf, 128U);
++    assert(!UkeEpssParseDeviceIdCpuIndex(buf, len, &cpu));
++
++    len = ToUtf16("ACPI\\ACPI0007\\8", buf, 128U);
++    assert(!UkeEpssParseDeviceIdCpuIndex(buf, len, &cpu));
++
+     len = ToUtf16("\\_SB.CPU8", buf, 128U);
+     assert(!UkeEpssParseDeviceIdCpuIndex(buf, len, &cpu));
