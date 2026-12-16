@@ -371,13 +371,15 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
         // Dual Hall Switch Sensors (lid_hall = GPIO 99, table_hall = GPIO 100, active-low)
         // DTS: xiaomi_hall/lid_hall (GPIO 99 / 0x63), table_hall (GPIO 100 / 0x64), flags 0x01
         // Matched by clean-room driver drivers/uke-hall (ACPI\UKEH0001).
-        // Interrupts on SM7675 belong to ADSP SMP2P (mi_hall_lid / mi_hall_table), so expose
-        // read-only GpioIo {99, 100} without APPS GpioInt descriptors to prevent ADSP contention.
+        // On SM7675, GPIO 99 has EGPIO_PRESENT=0, TARGET_PROC=NONE and WAKEUP_PRESENT=1.
+        // UkePdcWakeDxe routes both lid edges through PDC 125 -> GIC SPI 0x03F -> GSIV 0x05F.
+        // Each edge produces a rising pulse. GPIO 100 is polled via GpioIo only with the screen on.
         //
         Device (HAL0)
         {
             Name (_HID, "UKEH0001")
             Name (_UID, Zero)
+            Name (_S0W, Zero)
             Name (_DEP, Package () { \_SB.GIO0 })
 
             Method (_STA, 0, NotSerialized)
@@ -391,6 +393,10 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                 {
                     99,
                     100
+                }
+                Interrupt (ResourceConsumer, Edge, ActiveHigh, ExclusiveAndWake, ,, )
+                {
+                    0x0000005F
                 }
             })
         }

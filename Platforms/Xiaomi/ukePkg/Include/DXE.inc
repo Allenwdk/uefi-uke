@@ -106,6 +106,7 @@
   INF Binaries/uke/QcomPkg/Drivers/UsbConfigDxe/UsbConfigDxe.inf
   INF ukePkg/Drivers/UkeUsbHostDxe/UkeUsbHostDxe.inf
   INF ukePkg/Drivers/UkeSlotGuardDxe/UkeSlotGuardDxe.inf
+  INF ukePkg/Drivers/UkePdcWakeDxe/UkePdcWakeDxe.inf
   INF Binaries/uke/QcomPkg/Drivers/UsbInitDxe/UsbInitDxe.inf
   INF Binaries/uke/QcomPkg/Drivers/UCDxe/UCDxe.inf
   INF Binaries/uke/QcomPkg/Drivers/RNGDxe/RngDxe.inf

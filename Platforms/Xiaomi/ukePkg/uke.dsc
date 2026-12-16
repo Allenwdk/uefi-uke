@@ -101,3 +101,4 @@
 [Components]
   ukePkg/Drivers/UkeUsbHostDxe/UkeUsbHostDxe.inf
   ukePkg/Drivers/UkeSlotGuardDxe/UkeSlotGuardDxe.inf
+  ukePkg/Drivers/UkePdcWakeDxe/UkePdcWakeDxe.inf
