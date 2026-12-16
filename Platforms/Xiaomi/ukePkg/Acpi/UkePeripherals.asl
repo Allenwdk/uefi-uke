@@ -207,9 +207,10 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                         ,
                     )
                     // Keep the sole interrupt at resource 1, rising edge.
-                    GpioInt (Edge, ActiveHigh, ExclusiveAndWake, PullNone, 0, "\\_SB.GIO0", 0, ResourceConsumer, , )
+                    // UkePdcWakeDxe routes GPIO 116 via PDC 145 -> GIC SPI 0x0F6 -> GSIV 0x116.
+                    Interrupt (ResourceConsumer, Edge, ActiveHigh, ExclusiveAndWake, ,, )
                     {
-                        116
+                        0x00000116
                     }
                     // sleep_pin = GPIO 98 (0x62), reset_pin = GPIO 127 (0x7F), status_pin = GPIO 128 (0x80)
                     GpioIo (Exclusive, PullDefault, 0, 0, IoRestrictionOutputOnly, "\\_SB.GIO0", 0, ResourceConsumer, , )
