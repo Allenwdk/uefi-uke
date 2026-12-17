@@ -13,7 +13,7 @@ Fork of [Project-Silicium/Mu-Silicium](https://github.com/Project-Silicium/Mu-Si
   - `uke.dsc`, `uke.fdf`, `uke.dec`, `DeviceBuild.py`, `Include/{APRIORI,DXE,ACPI,RAW}.inc`
   - `Library/ConfigurationMapLib/`, `Library/MemoryMapLib/` (SM7675 DDR & no-map carveouts)
   - `Drivers/UkeUsbHostDxe/`: clean-room USB Type-C Host bring-up & Pogo power DXE (`ldob22`/`ldob23`, USB PHY/eUSB2 repeater rails, apps_smmu SID `0x40`, QMP PHY init)
-  - `Acpi/`: ASL sources (`UkeUfs.asl`, `UkeUsb.asl`, `UkePeripherals.asl`, `UkeSensorHubRev57.asl`, `UkeCpuCppc_amu.asl`, `UkeSsdtEmpty.asl`) and `gen_pptt.py` (SM7675 1x8 CPU + L1/L2/L3 ACPI 6.4 PPTT Rev 3 generator)
+  - `Acpi/` contains the Pad 7 DSDT, peripheral and CPPC SSDTs, and `gen_pptt.py` for the ACPI 6.4 processor and cache topology.
 - `Resources/Configs/uke.toml`: Android boot image v4 / UEFI FD config (`0xD6500000`, 3 MiB)
 - Core `Mu-Silicium` updates:
   - `SmBiosTableDxe/TableDefinitions.h`: SMBIOS Type 3 Detachable chassis (`0x20`) and Type 4 processor status (`0x41`, `2800 MHz` fallback)
@@ -48,6 +48,33 @@ bash Resources/UkePatches/apply_uke_patches.sh
 # 3. Build UEFI image
 python3 build_uefi.py -d uke -r DEBUG
 ```
+
+## Modern Standby bring-up
+
+Set `UKE_LPI_STAGE` (one digit, `0` through `4`) before running `bash Resources/UkePatches/apply_uke_patches.sh`. Each stage adds to the preceding one and generates matching `UkeDsdt.aml`, `UkeCpuCppc_amu.aml`, `PPTT.aml`, and `UkeGtdt.aml` (Always-On per-CPU timers).
+
+| Stage | Additional idle state | CPU namespace |
+|---|---|---|
+| 0 | WFI only (`0xFFFFFFFF`) | `\_SB.CPU0` through `CPU7` |
+| 1 (default) | Core pc (`0x40000003`) | Flat |
+| 2 | Core rail-pc (`0x40000004`) | Flat |
+| 3 | Cluster l3-off (`0x41000044`) | `\_SB.CLUS.CPU0` through `CPU7` |
+| 4 | cx-ret (`0x41001344`), llcc-off (`0x4100B344`) | Clustered |
+
+**Stage 1 already allows context loss.** Before moving deeper, verify eight PEP registrations, timer wake, power-button wake and repeated resume at the current depth. The Palawan FADT selects PSCI over SMC and `UkeGtdt.aml` marks the four per-CPU Generic Timers Always-On alongside the MMIO QTimer frame at `0x17421000`.
+
+**Stages 3 and 4 require a cluster-aware PEP** (`uke-ppm-pep >= 1.0.0.22`, merged in `MuxYang/uke-woa-repository#40`). The DSDT and PPTT use container UID 16 and retain MADT processor UIDs 0–7.
+
+The platform-wide `_OSC` acknowledges requested CPPC, CPPC2, platform-coordinated LPI and flexible CPPC address spaces (bits 5, 6, 7 and 14). The inspected ARM64 ACPI.sys (PE timestamp `E2285079`, checksum `CE8EA`) starts with `AcpiRootFeaturesSupported = 0x022DDE75`, which includes neither bit 7 nor bit 8. The tables keep `_LPI` visible independently. FxPPM's `DecodeArmIdleState` checks for FFH width 32, offset 0 and access size 3. Core context loss includes the local timer. Only rail-pc enables the parent, whose full register entry replaces the child PSCI parameter. See [ACPI 6.4 §§5.2.29, 6.2.11 and 8.4.4](https://uefi.org/sites/default/files/resources/ACPI_Spec_6_4_Jan22.pdf) and [Arm DEN0048C §3.1 and Appendix A](https://documentation-service.arm.com/static/63342b3bda191e7fe057d050).
+
+### Wake resources
+
+- **SPMI (`SPMI`)**: Resource 5 is PDC pin 1 (GSIV `0x201`), `_S0W = 0`.
+- **Lid Hall (`HAL0`)**: `UkePdcWakeDxe` configures PDC pin 125 (GPIO 99) and `UkePeripherals.asl` exposes direct PDC GSIV `0x05F` (`ExclusiveAndWake`) for instant lid-open wake (`uke-hall >= 1.0.0.5`).
+- **Magnetic Keyboard (`KBD0`)**: `UkePdcWakeDxe` configures PDC pin 145 (GPIO 116) and `UkePeripherals.asl` exposes direct PDC GSIV `0x116` (`ExclusiveAndWake`) for instant keypress/touchpad wake (`uke-kbd >= 1.0.0.40`).
+- **USB PHY (`USBP`)**: Resources 0 and 1 remain I²C and reset GPIO; resources 2, 3 and 4 describe DP, DM and SS wake IRQs respectively. `USB0` and `UFN0` retain a single shared IRQ at `0xA5`.
+
+See [Windows ACPI device wake and power policy](https://learn.microsoft.com/en-us/windows-hardware/drivers/bringup/device-power-management).
 
 ## Licensing
 

@@ -31,6 +31,8 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
             Name (_CRS, ResourceTemplate ()
             {
                 Memory32Fixed (ReadWrite, 0x0F100000, 0x000B3000)
+                // TLMM's runtime summary is a direct SPI. Wake uses per-pin
+                // PDC routes, so do not mark every GPIO as a wake source.
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Shared, ,, )
                 {
                     0x000000F0
@@ -184,6 +186,7 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
             {
                 Name (_HID, "UKEK0001")
                 Name (_UID, Zero)
+                Name (_S0W, Zero)
                 Name (_DEP, Package () { \_SB.GIO0, \_SB.I2C3 })
 
                 Method (_STA, 0, NotSerialized)
@@ -203,10 +206,11 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                         ResourceConsumer,
                         ,
                     )
-                    // irq_pin = GPIO 116 (0x74, flags 0x2001 Rising Edge)
-                    GpioInt (Edge, ActiveHigh, Exclusive, PullNone, 0, "\\_SB.GIO0", 0, ResourceConsumer, , )
+                    // Keep the sole interrupt at resource 1, rising edge.
+                    // UkePdcWakeDxe routes GPIO 116 via PDC 145 -> GIC SPI 0x0F6 -> GSIV 0x116.
+                    Interrupt (ResourceConsumer, Edge, ActiveHigh, ExclusiveAndWake, ,, )
                     {
-                        116
+                        0x00000116
                     }
                     // sleep_pin = GPIO 98 (0x62), reset_pin = GPIO 127 (0x7F), status_pin = GPIO 128 (0x80)
                     GpioIo (Exclusive, PullDefault, 0, 0, IoRestrictionOutputOnly, "\\_SB.GIO0", 0, ResourceConsumer, , )
@@ -330,6 +334,7 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
         {
             Name (_HID, "UKEU0001")
             Name (_UID, Zero)
+            Name (_S0W, Zero)
             Name (_DEP, Package () { \_SB.GIO0, \_SB.I2C0 })
 
             Method (_STA, 0, NotSerialized)
@@ -353,6 +358,13 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                 {
                     119
                 }
+
+                // Keep I2C and reset at 0/1. USBP resources 2/3/4 are PHY
+                // IRQs 0/1/2 (DP, DM, SS). uke-usb-phy currently skips
+                // non-connection resources. Arming these requires its ISR.
+                Interrupt (ResourceConsumer, Edge, ActiveHigh, ExclusiveAndWake) { 0x0000020E }
+                Interrupt (ResourceConsumer, Edge, ActiveHigh, ExclusiveAndWake) { 0x0000020F }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, ExclusiveAndWake) { 0x00000211 }
             })
         }
 
@@ -360,13 +372,15 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
         // Dual Hall Switch Sensors (lid_hall = GPIO 99, table_hall = GPIO 100, active-low)
         // DTS: xiaomi_hall/lid_hall (GPIO 99 / 0x63), table_hall (GPIO 100 / 0x64), flags 0x01
         // Matched by clean-room driver drivers/uke-hall (ACPI\UKEH0001).
-        // Interrupts on SM7675 belong to ADSP SMP2P (mi_hall_lid / mi_hall_table), so expose
-        // read-only GpioIo {99, 100} without APPS GpioInt descriptors to prevent ADSP contention.
+        // On SM7675, GPIO 99 has EGPIO_PRESENT=0, TARGET_PROC=NONE and WAKEUP_PRESENT=1.
+        // UkePdcWakeDxe routes both lid edges through PDC 125 -> GIC SPI 0x03F -> GSIV 0x05F.
+        // Each edge produces a rising pulse. GPIO 100 is polled via GpioIo only with the screen on.
         //
         Device (HAL0)
         {
             Name (_HID, "UKEH0001")
             Name (_UID, Zero)
+            Name (_S0W, Zero)
             Name (_DEP, Package () { \_SB.GIO0 })
 
             Method (_STA, 0, NotSerialized)
@@ -380,6 +394,10 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                 {
                     99,
                     100
+                }
+                Interrupt (ResourceConsumer, Edge, ActiveHigh, ExclusiveAndWake, ,, )
+                {
+                    0x0000005F
                 }
             })
         }
@@ -421,11 +439,9 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                 Return (0x0F)
             }
 
-#ifdef UKE_EXPERIMENTAL_SPMI_WAKE
-            // Stock uke DTB: periph_irq -> PDC pin 1 -> SPI 0x1E1 -> GSIV 0x201.
-            // The lab D0 wake resource keeps the peer SPMI bus accessible.
+            // PMIC PON and RTC share periph_irq (PDC 1 -> SPI 0x1E1).
+            // The arbiter and its passive ISR need D0 to service the line.
             Name (_S0W, Zero)
-#endif
 
             Name (_CRS, ResourceTemplate ()
             {
@@ -434,11 +450,7 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
                 Memory32Fixed (ReadWrite, 0x0C440000, 0x00080000)
                 Memory32Fixed (ReadWrite, 0x0C500000, 0x00400000)
                 Memory32Fixed (ReadWrite, 0x0C4C0000, 0x00010000)
-#ifdef UKE_EXPERIMENTAL_SPMI_WAKE
                 Interrupt (ResourceConsumer, Level, ActiveHigh, ExclusiveAndWake, ,, )
-#else
-                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive, ,, )
-#endif
                 {
                     0x00000201
                 }
@@ -667,9 +679,6 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
             Name (_HID, "UKEP0001")
             Name (_UID, 0)
             Name (_STA, 0x0F)
-            Name (_CRS, ResourceTemplate ()
-            {
-            })
         }
 
         // QUPv3_1 SE0 I2C (i2c@0x00880000) used by the front camera and its EEPROM
@@ -712,7 +721,7 @@ DefinitionBlock ("UkePeripherals.aml", "SSDT", 2, "XIAOMI", "UKEPERI", 1)
         }
 
         //
-        // Qualcomm Adreno 732 GPU (SM7675 / Cliffs) for WDDM 2.7 KMD
+        // Qualcomm Adreno 732 GPU (SM7675 / Cliffs) for SharkyWoA Adreno732 WDDM 2.7 KMD
         // KGSL MMIO + GMU Core + GPUCC + KGSL-SMMU + GIC_SPI 300 (GSIV 0x14C)
         //
         Device (GPU0)
