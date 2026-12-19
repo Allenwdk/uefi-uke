@@ -433,19 +433,17 @@
 <tr><td>
 
 > [!IMPORTANT]
-> Only Windows PE boots.
+> Only 23H2 Windows Builds and Lower are able to Boot.
 
 | Feature              | Description  | State |
 |:---------------------|:-------------|:-----:|
-| Internal Storage     |              | ❌    |
-| Side Buttons         |              | ❌    |
+| Internal Storage     |              | ✅    |
+| Side Buttons         |              | ✅    |
 | Proximity Sensor     |              | ❌    |
 | Light Sensor         |              | ❌    |
 | Accelerometer Sensor |              | ❌    |
 | Compass Sensor       |              | ❌    | 
 | Gyroscope Sensor     |              | ❌    |
-| Fingerprint Sensor   |              | ❌    |
-| NFC Sensor           |              | ❌    |
 | Temperature Sensor   |              | ❌    |
 | Battery              |              | ❌    |
 | USB Host Mode        |              | ❌    |
@@ -454,7 +452,7 @@
 | Charging             |              | ❌    |
 | WLAN                 |              | ❌    |
 | CPU                  |              | ✅    |
-| Touchscreen          |              | ❌    |
+| Touchscreen          |              | ✅    |
 | Bluetooth            |              | ❌    |
 | GPS                  |              | ❌    |
 | Speakers             |              | ❌    |
@@ -463,7 +461,6 @@
 | Camera               |              | ❌    |
 | Mobile Data          |              | ❌    |
 | Display              |              | ✅    | 
-| Vibration            |              | ❌    |
 
 </td></tr>
 </table>
@@ -527,6 +524,76 @@
 | Charging             |              | ❌    |
 | WLAN                 |              | ❌    |
 | CPU                  | Only 1 Core  | ⚠️    |
+| Touchscreen          |              | ❌    |
+| Bluetooth            |              | ❌    |
+| GPS                  |              | ❌    |
+| Speakers             |              | ❌    |
+| Microphone           |              | ❌    |
+| GPU                  |              | ❌    |
+| Camera               |              | ❌    |
+| Mobile Data          |              | ❌    |
+| Display              |              | ✅    | 
+| Vibration            |              | ❌    |
+
+</td></tr>
+</table>
+
+## Samsung Galaxy A30
+
+<table>
+<tr><td>
+
+> [!CAUTION]
+> `BIT-9` Version is Required on this Device!
+
+</td></tr>
+</table>
+
+<img align="right" src="Resources/Pictures/Samsung-Galaxy-A30.png" width="500" alt="Preview">
+
+**State:** Inactive <br>
+**Codename:** a30
+
+**Contributors:** [vizPilot](https://github.com/vizPilot/)
+
+### UEFI Status
+
+| Feature            | Description | State |
+|:-------------------|:------------|:-----:|
+| Display            |             | ✅    |
+| Internal Storage   |             | ✅    |
+| Side Buttons       |             | ✅    |
+| USB Host Mode      |             | ❌    |
+| USB Device Mode    |             | ✅    |
+| USB Power Delivery |             | ❌    |
+| SD Card            |             | ❌    |
+| Windows Boot       |             | ✅    |
+| Linux Boot         |             | ❌    |
+
+<table>
+<tr><th>Windows</th>
+</tr>
+<tr><td>
+
+| Feature              | Description  | State |
+|:---------------------|:-------------|:-----:|
+| Internal Storage     |              | ✅    |
+| Side Buttons         |              | ✅    |
+| Proximity Sensor     |              | ❌    |
+| Light Sensor         |              | ❌    |
+| Accelerometer Sensor |              | ❌    |
+| Compass Sensor       |              | ❌    | 
+| Gyroscope Sensor     |              | ❌    |
+| Fingerprint Sensor   |              | ❌    |
+| NFC Sensor           |              | ❌    |
+| Temperature Sensor   |              | ❌    |
+| Battery              |              | ❌    |
+| USB Host Mode        |              | ❌    |
+| USB Device Mode      |              | ❌    |
+| USB Power Delivery   |              | ❌    |
+| Charging             |              | ❌    |
+| WLAN                 |              | ❌    |
+| CPU                  | 			  | ✅    |
 | Touchscreen          |              | ❌    |
 | Bluetooth            |              | ❌    |
 | GPS                  |              | ❌    |
@@ -5482,7 +5549,7 @@
 | Side Buttons       |                                          | ✅    |
 | USB Host Mode      |                                          | ❌    |
 | USB Device Mode    |                                          | ✅    |
-| USB Power Delivery |                                          | ❌    |
+| USB Power Delivery |                                          | ✅    |
 | Mass Storage       |                                          | ✅    |
 | SD Card            | Tries to Init non-existent eMMC instead? | ❌    |
 | Windows Boot       |                                          | ✅    |
