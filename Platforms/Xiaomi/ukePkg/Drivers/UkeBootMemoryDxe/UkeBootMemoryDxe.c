@@ -507,7 +507,13 @@ PublishInitrd (
     FreePool (PackedCopy);
     if (RETURN_ERROR (Result) ||
         ((UINT8 *)(UINTN)Destination)[510] != 0x55 ||
-        ((UINT8 *)(UINTN)Destination)[511] != 0xAA) { mMemStatus.InitrdPublished = 112; return; }
+        ((UINT8 *)(UINTN)Destination)[511] != 0xAA) {
+      mMemStatus.InitrdStart = ReadUnaligned64 ((UINT64 *)(UINTN)Destination);
+      mMemStatus.InitrdEnd = ((UINT64)((UINT8 *)(UINTN)Destination)[510] << 8) |
+                             (UINT64)((UINT8 *)(UINTN)Destination)[511];
+      mMemStatus.InitrdPublished = 112;
+      return;
+    }
     Start = Destination;
     End = Destination + ExpandedSize;
     DEBUG ((DEBUG_ERROR, "UKEMEM: UEFI FAT decompressed %u to %u bytes\n", PackedSize, ExpandedSize));
