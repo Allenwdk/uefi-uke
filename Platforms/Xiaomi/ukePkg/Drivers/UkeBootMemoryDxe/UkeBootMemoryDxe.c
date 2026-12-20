@@ -20,6 +20,7 @@
 #include <PiDxe.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
+#include <Library/CacheMaintenanceLib.h>
 #include <Library/DebugLib.h>
 #include <Library/DxeServicesTableLib.h>
 #include <Library/FdtLib.h>
@@ -505,6 +506,7 @@ PublishInitrd (
     Result = UefiDecompress (PackedCopy, (VOID *)(UINTN)Destination, Scratch);
     FreePool (Scratch);
     FreePool (PackedCopy);
+    InvalidateDataCacheRange ((VOID *)(UINTN)Destination, Capacity);
     if (RETURN_ERROR (Result) ||
         ((UINT8 *)(UINTN)Destination)[510] != 0x55 ||
         ((UINT8 *)(UINTN)Destination)[511] != 0xAA) {
