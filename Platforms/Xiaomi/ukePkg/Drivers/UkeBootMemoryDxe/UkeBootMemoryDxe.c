@@ -469,6 +469,7 @@ PublishInitrd (
     UINT32 ExpandedSize = 0;
     UINT32 ScratchSize = 0;
     VOID *Scratch;
+    VOID *PackedCopy;
     RETURN_STATUS Result;
     CONST UINT64 Destination = 0xA8000000ULL;
     CONST UINT64 Capacity = 0x0C000000ULL; // 192 MiB, ends at 0xB4000000
@@ -478,16 +479,25 @@ PublishInitrd (
     Result = UefiDecompressGetInfo ((VOID *)(UINTN)Start, PackedSize + 8,
                                    &ExpandedSize, &ScratchSize);
     if (RETURN_ERROR (Result) || ExpandedSize != Capacity ||
-        (Start < Destination + Capacity && End > Destination) ||
         (FdtStart < Destination + Capacity && FdtEnd > Destination)) { return; }
     Status = gDS->GetMemorySpaceDescriptor (Destination, &Descriptor);
     if (EFI_ERROR (Status) || Descriptor.GcdMemoryType != EfiGcdMemoryTypeReserved ||
         Destination < Descriptor.BaseAddress ||
         Destination + Capacity > Descriptor.BaseAddress + Descriptor.Length) { return; }
+    // The ABL source may overlap the lower edge of the reserved destination
+    // window. Copy the compressed stream first so decompression never reads
+    // bytes that it has already overwritten.
+    PackedCopy = AllocatePool (PackedSize + 8);
+    if (PackedCopy == NULL) { return; }
+    CopyMem (PackedCopy, (VOID *)(UINTN)Start, PackedSize + 8);
     Scratch = AllocatePool (ScratchSize);
-    if (Scratch == NULL) { return; }
-    Result = UefiDecompress ((VOID *)(UINTN)Start, (VOID *)(UINTN)Destination, Scratch);
+    if (Scratch == NULL) {
+      FreePool (PackedCopy);
+      return;
+    }
+    Result = UefiDecompress (PackedCopy, (VOID *)(UINTN)Destination, Scratch);
     FreePool (Scratch);
+    FreePool (PackedCopy);
     if (RETURN_ERROR (Result) ||
         ((UINT8 *)(UINTN)Destination)[510] != 0x55 ||
         ((UINT8 *)(UINTN)Destination)[511] != 0xAA) { return; }
