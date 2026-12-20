@@ -275,10 +275,10 @@ UkePrepareMemoryMap (IN CONST VOID *Fdt)
   if (!UkeCut (Free, &FreeCount, (UKE_RAM_RANGE){0xd0000000, 0xd0010000}) ||
       (UINT64)(UINTN)Fdt > MAX_UINT64 - Total - UKE_PAGE_MASK) { return; }
   Inputs[1] = (UKE_RAM_RANGE){(UINT64)(UINTN)Fdt, (UINT64)(UINTN)Fdt + Total};
-  // UkeBootMemoryDxe decodes the 160 MiB FAT here before it publishes BlockIo.
+  // UkeBootMemoryDxe decodes the 192 MiB FAT here before it publishes BlockIo.
   // Keep this destination reserved through SEC/DXE; DarwinBoot later releases
   // its verified payload pages from the final ExitBootServices map.
-  Inputs[2] = (UKE_RAM_RANGE){0xa8000000ULL, 0xb2000000ULL};
+  Inputs[2] = (UKE_RAM_RANGE){0xa8000000ULL, 0xb4000000ULL};
   // The sub-8C high fragments retain their existing qualification boundary.
   if (!UkeCut (Free, &FreeCount, (UKE_RAM_RANGE){0x880000000ULL, 0x8c0000000ULL})) { return; }
   for (UINTN I = 0; I < ARRAY_SIZE (Inputs); I++) {
