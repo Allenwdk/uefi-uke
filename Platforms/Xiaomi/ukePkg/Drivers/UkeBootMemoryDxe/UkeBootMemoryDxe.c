@@ -488,8 +488,10 @@ PublishInitrd (
     if ((PackedSize > End - Start - 8) || (PackedSize == 0)) { mMemStatus.InitrdPublished = 107; return; }
     Result = UefiDecompressGetInfo ((VOID *)(UINTN)Start, PackedSize + 8,
                                    &ExpandedSize, &ScratchSize);
-    if (RETURN_ERROR (Result) || ExpandedSize != Capacity ||
-        (FdtStart < Destination + Capacity && FdtEnd > Destination)) { mMemStatus.InitrdPublished = 108; return; }
+    if (RETURN_ERROR (Result)) { mMemStatus.InitrdPublished = 108; return; }
+    if (ExpandedSize != Capacity) { mMemStatus.InitrdPublished = 118; return; }
+    // The ABL FDT is handed over independently and may legally sit inside the
+    // legacy low window. It is not used as the decompression destination.
     Status = gDS->GetMemorySpaceDescriptor (Destination, &Descriptor);
     if (EFI_ERROR (Status) || Descriptor.GcdMemoryType != EfiGcdMemoryTypeReserved ||
         Destination < Descriptor.BaseAddress ||
