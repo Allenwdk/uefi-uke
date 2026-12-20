@@ -403,6 +403,7 @@ PublishInitrd (
   Chosen = FdtPathOffset (Fdt, "/chosen");
   if (Chosen < 0) {
     DEBUG ((DEBUG_ERROR, "UKEMEM: no /chosen\n"));
+    mMemStatus.InitrdPublished = 101;
     return;
   }
 
@@ -412,6 +413,7 @@ PublishInitrd (
       ((StartLength != 4) && (StartLength != 8)) || ((EndLength != 4) && (EndLength != 8)))
   {
     DEBUG ((DEBUG_ERROR, "UKEMEM: no initrd in /chosen\n"));
+    mMemStatus.InitrdPublished = 102;
     return;
   }
 
@@ -421,6 +423,7 @@ PublishInitrd (
   mMemStatus.InitrdEnd   = End;
   if (End <= Start) {
     DEBUG ((DEBUG_ERROR, "UKEMEM: initrd 0x%lx-0x%lx is empty\n", Start, End));
+    mMemStatus.InitrdPublished = 103;
     return;
   }
 
@@ -441,6 +444,7 @@ PublishInitrd (
   Status = gDS->GetMemorySpaceDescriptor (Start, &Descriptor);
   if (EFI_ERROR (Status)) {
     DEBUG ((DEBUG_ERROR, "UKEMEM: initrd descriptor 0x%lx %r\n", Start, Status));
+    mMemStatus.InitrdPublished = 104;
     return;
   }
   DEBUG ((DEBUG_ERROR, "UKEMEM: initrd GCD type %u range 0x%lx +0x%lx\n",
@@ -453,11 +457,13 @@ PublishInitrd (
       (Descriptor.GcdMemoryType != EfiGcdMemoryTypeSystemMemory)) {
     DEBUG ((DEBUG_ERROR, "UKEMEM: refusing initrd GCD type %u 0x%lx-0x%lx\n",
             (UINT32)Descriptor.GcdMemoryType, Start, End));
+    mMemStatus.InitrdPublished = 105;
     return;
   }
   if ((Start < Descriptor.BaseAddress) ||
       (End - Descriptor.BaseAddress > Descriptor.Length)) {
     DEBUG ((DEBUG_ERROR, "UKEMEM: initrd outside GCD 0x%lx-0x%lx\n", Start, End));
+    mMemStatus.InitrdPublished = 106;
     return;
   }
 
@@ -475,24 +481,25 @@ PublishInitrd (
     CONST UINT64 Capacity = 0x0C000000ULL; // 192 MiB, ends at 0xB4000000
     UINT64 FdtStart = (UINT64)(UINTN)Fdt;
     UINT64 FdtEnd = FdtStart + FdtTotalSize (Fdt);
-    if ((PackedSize > End - Start - 8) || (PackedSize == 0)) { return; }
+    if ((PackedSize > End - Start - 8) || (PackedSize == 0)) { mMemStatus.InitrdPublished = 107; return; }
     Result = UefiDecompressGetInfo ((VOID *)(UINTN)Start, PackedSize + 8,
                                    &ExpandedSize, &ScratchSize);
     if (RETURN_ERROR (Result) || ExpandedSize != Capacity ||
-        (FdtStart < Destination + Capacity && FdtEnd > Destination)) { return; }
+        (FdtStart < Destination + Capacity && FdtEnd > Destination)) { mMemStatus.InitrdPublished = 108; return; }
     Status = gDS->GetMemorySpaceDescriptor (Destination, &Descriptor);
     if (EFI_ERROR (Status) || Descriptor.GcdMemoryType != EfiGcdMemoryTypeReserved ||
         Destination < Descriptor.BaseAddress ||
-        Destination + Capacity > Descriptor.BaseAddress + Descriptor.Length) { return; }
+        Destination + Capacity > Descriptor.BaseAddress + Descriptor.Length) { mMemStatus.InitrdPublished = 109; return; }
     // The ABL source may overlap the lower edge of the reserved destination
     // window. Copy the compressed stream first so decompression never reads
     // bytes that it has already overwritten.
     PackedCopy = AllocatePool (PackedSize + 8);
-    if (PackedCopy == NULL) { return; }
+    if (PackedCopy == NULL) { mMemStatus.InitrdPublished = 110; return; }
     CopyMem (PackedCopy, (VOID *)(UINTN)Start, PackedSize + 8);
     Scratch = AllocatePool (ScratchSize);
     if (Scratch == NULL) {
       FreePool (PackedCopy);
+      mMemStatus.InitrdPublished = 111;
       return;
     }
     Result = UefiDecompress (PackedCopy, (VOID *)(UINTN)Destination, Scratch);
@@ -500,7 +507,7 @@ PublishInitrd (
     FreePool (PackedCopy);
     if (RETURN_ERROR (Result) ||
         ((UINT8 *)(UINTN)Destination)[510] != 0x55 ||
-        ((UINT8 *)(UINTN)Destination)[511] != 0xAA) { return; }
+        ((UINT8 *)(UINTN)Destination)[511] != 0xAA) { mMemStatus.InitrdPublished = 112; return; }
     Start = Destination;
     End = Destination + ExpandedSize;
     DEBUG ((DEBUG_ERROR, "UKEMEM: UEFI FAT decompressed %u to %u bytes\n", PackedSize, ExpandedSize));
@@ -509,13 +516,14 @@ PublishInitrd (
     End &= ~((UINT64)RAM_BLOCK_SIZE - 1);
     DEBUG ((DEBUG_ERROR, "UKEMEM: initrd end rounded to 0x%lx\n", End));
     if (End <= Start) {
+      mMemStatus.InitrdPublished = 113;
       return;
     }
   }
 
   if ((End - Start < 512) ||
       ((UINT8 *)(UINTN)Start)[510] != 0x55 ||
-      ((UINT8 *)(UINTN)Start)[511] != 0xAA) { return; }
+      ((UINT8 *)(UINTN)Start)[511] != 0xAA) { mMemStatus.InitrdPublished = 114; return; }
 
   mRamBase                = (UINT8 *)(UINTN)Start;
   mMedia.MediaId          = 1;
