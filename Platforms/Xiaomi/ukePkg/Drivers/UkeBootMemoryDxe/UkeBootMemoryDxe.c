@@ -402,6 +402,7 @@ PublishInitrd (
   EFI_HANDLE  Handle;
   BOOLEAN     Decoded;
 
+  Decoded = FALSE;
   Chosen = FdtPathOffset (Fdt, "/chosen");
   if (Chosen < 0) {
     DEBUG ((DEBUG_ERROR, "UKEMEM: no /chosen\n"));
