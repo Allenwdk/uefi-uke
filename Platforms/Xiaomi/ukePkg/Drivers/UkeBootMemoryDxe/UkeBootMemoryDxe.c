@@ -445,10 +445,19 @@ PublishInitrd (
   }
   DEBUG ((DEBUG_ERROR, "UKEMEM: initrd GCD type %u range 0x%lx +0x%lx\n",
           (UINT32)Descriptor.GcdMemoryType, Descriptor.BaseAddress, Descriptor.Length));
-  if ((Descriptor.GcdMemoryType != EfiGcdMemoryTypeReserved) ||
-      (Start < Descriptor.BaseAddress) ||
+  // ABL may hand the vendor ramdisk through a SystemMemory GCD descriptor even
+  // though the range is live only for this boot handoff. Accept it when the
+  // descriptor fully covers the source. The decoded FAT is still written only
+  // into the separately reserved 192 MiB destination below.
+  if ((Descriptor.GcdMemoryType != EfiGcdMemoryTypeReserved) &&
+      (Descriptor.GcdMemoryType != EfiGcdMemoryTypeSystemMemory)) {
+    DEBUG ((DEBUG_ERROR, "UKEMEM: refusing initrd GCD type %u 0x%lx-0x%lx\n",
+            (UINT32)Descriptor.GcdMemoryType, Start, End));
+    return;
+  }
+  if ((Start < Descriptor.BaseAddress) ||
       (End - Descriptor.BaseAddress > Descriptor.Length)) {
-    DEBUG ((DEBUG_ERROR, "UKEMEM: refusing unreserved initrd 0x%lx-0x%lx\n", Start, End));
+    DEBUG ((DEBUG_ERROR, "UKEMEM: initrd outside GCD 0x%lx-0x%lx\n", Start, End));
     return;
   }
 
