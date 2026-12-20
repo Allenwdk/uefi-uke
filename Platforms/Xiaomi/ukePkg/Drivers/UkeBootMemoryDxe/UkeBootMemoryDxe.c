@@ -478,7 +478,7 @@ PublishInitrd (
     Result = UefiDecompressGetInfo ((VOID *)(UINTN)Start, PackedSize + 8,
                                    &ExpandedSize, &ScratchSize);
     if (RETURN_ERROR (Result) || ExpandedSize != Capacity ||
-        Start < Destination + Capacity ||
+        (Start < Destination + Capacity && End > Destination) ||
         (FdtStart < Destination + Capacity && FdtEnd > Destination)) { return; }
     Status = gDS->GetMemorySpaceDescriptor (Destination, &Descriptor);
     if (EFI_ERROR (Status) || Descriptor.GcdMemoryType != EfiGcdMemoryTypeReserved ||
