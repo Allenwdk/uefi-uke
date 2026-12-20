@@ -462,7 +462,7 @@ PublishInitrd (
     VOID *Scratch;
     RETURN_STATUS Result;
     CONST UINT64 Destination = 0xA8000000ULL;
-    CONST UINT64 Capacity = 0x0A000000ULL; // 160 MiB, ends at 0xB2000000
+    CONST UINT64 Capacity = 0x0C000000ULL; // 192 MiB, ends at 0xB4000000
     UINT64 FdtStart = (UINT64)(UINTN)Fdt;
     UINT64 FdtEnd = FdtStart + FdtTotalSize (Fdt);
     if ((PackedSize > End - Start - 8) || (PackedSize == 0)) { return; }

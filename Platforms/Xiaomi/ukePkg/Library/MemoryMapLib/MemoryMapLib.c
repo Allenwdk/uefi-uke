@@ -88,8 +88,7 @@ STATIC EFI_MEMORY_REGION_DESCRIPTOR gMemoryDescriptor[] = {
   // RunEnd merges them into one 9 GiB conventional run (0x8C0000000..0xB00000000). Declared statically
   // the sheng way (uefi-sheng MemoryMapLib "DRAM bank 1 low/high"), because gDS->AddMemorySpace in
   // UkeBootMemoryDxe cannot map ranges outside the SEC page tables (its ADD_BELOW = SIZE_4GB).
-  // The 0x880000000..0x8C0000000 live-DT fragments (e.g. 0x880000000..0x8AF900000) are
-  // left out of the static map and appended from the live FDT below when unreserved.
+  // 0x880000000/0x8B0000000/0x8B8100000 pieces are left out until the big run is validated.
   {"DRAM bank high 0x8C0000000", 0x8C0000000, 0xC0000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   {"DRAM bank high 0x980000000", 0x980000000, 0x180000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   {"IMEM Base", 0x14680000, 0x0002A000, NoHob, MMAP_IO, INITIALIZED, Conv, NS_DEVICE},
@@ -182,18 +181,6 @@ UkeAppend (EFI_MEMORY_REGION_DESCRIPTOR Descriptor, UINT64 Base, UINT64 End, UIN
 {
   if (End <= Base) { return TRUE; }
   if ((Base | End) & UKE_PAGE_MASK) { return FALSE; }
-  if (*Count > 0) {
-    EFI_MEMORY_REGION_DESCRIPTOR *Prev = &mPrepared[*Count - 1];
-    if (Prev->Address + Prev->Length == Base &&
-        Prev->MemoryType == Conv && Descriptor.MemoryType == Conv &&
-        Prev->ResourceType == Descriptor.ResourceType &&
-        Prev->ResourceAttribute == Descriptor.ResourceAttribute &&
-        Prev->HobOption == Descriptor.HobOption &&
-        Prev->ArmAttributes == Descriptor.ArmAttributes) {
-      Prev->Length += End - Base;
-      return TRUE;
-    }
-  }
   if (*Count >= UKE_RANGE_LIMIT - 1) { return FALSE; }
   Descriptor.Address = Base;
   Descriptor.Length = End - Base;
@@ -235,31 +222,35 @@ UkePrepareMemoryMap (IN CONST VOID *Fdt)
   UKE_RAM_RANGE Reserved[UKE_RANGE_LIMIT];
   UKE_RAM_RANGE Inputs[3];
   UINTN FreeCount = 0, ReservedCount = 0, Count = 0;
-  INT32 Root, Memory, Res;
+  INT32 Root, Memory, Res, Length;
+  CONST VOID *Value;
 
   mPreparedCount = 0;
   if (Fdt == NULL || ((UINTN)Fdt & 3) || FdtCheckHeader (Fdt) != 0) { return; }
   Root = FdtPathOffset (Fdt, "/");
   Memory = FdtPathOffset (Fdt, "/memory");
   Res = FdtPathOffset (Fdt, "/reserved-memory");
-  // Dynamically derive DRAM banks from ABL FDT /memory/reg (supports 8/12/16+ GiB within SM7675 36-bit PA).
+  // Bound the map to the recorded 12 GiB Uke live bank layout.
   if (Root < 0 || Memory < 0 || Res < 0 ||
       !UkeTwoCells (Fdt, Root, "#address-cells") || !UkeTwoCells (Fdt, Root, "#size-cells") ||
       !UkeTwoCells (Fdt, Res, "#address-cells") || !UkeTwoCells (Fdt, Res, "#size-cells")) { return; }
-  if (!UkeEnabled (Fdt, Memory) || !UkeRanges (Fdt, Memory, Free, &FreeCount) ||
+  Value = FdtGetProp (Fdt, Memory, "ddr_size", &Length);
+  if (Value == NULL || Length != 4 || Fdt32ToCpu (ReadUnaligned32 (Value)) != 12 ||
+      !UkeEnabled (Fdt, Memory) || !UkeRanges (Fdt, Memory, Free, &FreeCount) ||
       FreeCount == 0 || !UkeInitrd (Fdt, &Inputs[0])) { return; }
-  UINT64 HighBankBytes = 0;
+  UINTN HighBanks = 0;
   for (UINTN I = 0; I < FreeCount; I++) {
     UINT64 Base = Free[I].Base;
     UINT64 End = Free[I].End;
     if (!((Base >= 0x80000000ULL && End <= 0x100000000ULL) ||
-          (Base >= 0x880000000ULL && End <= 0x1000000000ULL))) { return; }
-    if (Base >= 0x880000000ULL) { HighBankBytes += End - Base; }
+          (Base >= 0x880000000ULL && End <= 0xb00000000ULL))) { return; }
+    if (Base == 0x8c0000000ULL && End == 0x980000000ULL) { HighBanks |= 1; }
+    if (Base == 0x980000000ULL && End == 0xb00000000ULL) { HighBanks |= 2; }
     for (UINTN J = 0; J < I; J++) {
       if (Base < Free[J].End && End > Free[J].Base) { return; }
     }
   }
-  if (HighBankBytes < 0x40000000ULL) { return; }
+  if (HighBanks != 3) { return; }
   for (INT32 Node = FdtFirstSubnode (Fdt, Res); Node >= 0; Node = FdtNextSubnode (Fdt, Node)) {
     if (UkeEnabled (Fdt, Node) && !UkeRanges (Fdt, Node, Reserved, &ReservedCount)) { return; }
   }
@@ -288,20 +279,17 @@ UkePrepareMemoryMap (IN CONST VOID *Fdt)
   // Keep this destination reserved through SEC/DXE; DarwinBoot later releases
   // its verified payload pages from the final ExitBootServices map.
   Inputs[2] = (UKE_RAM_RANGE){0xa8000000ULL, 0xb2000000ULL};
+  // The sub-8C high fragments retain their existing qualification boundary.
+  if (!UkeCut (Free, &FreeCount, (UKE_RAM_RANGE){0x880000000ULL, 0x8c0000000ULL})) { return; }
   for (UINTN I = 0; I < ARRAY_SIZE (Inputs); I++) {
     if (!((Inputs[I].Base >= 0x80000000ULL && Inputs[I].End <= 0x100000000ULL) ||
-          (Inputs[I].Base >= 0x880000000ULL && Inputs[I].End <= 0x1000000000ULL))) { return; }
+          (Inputs[I].Base >= 0x880000000ULL && Inputs[I].End <= 0xb00000000ULL))) { return; }
     Inputs[I].Base &= ~UKE_PAGE_MASK;
     Inputs[I].End = (Inputs[I].End + UKE_PAGE_MASK) & ~UKE_PAGE_MASK;
     if (!UkeCut (Free, &FreeCount, Inputs[I])) { return; }
   }
   for (UINTN I = 0; I < ARRAY_SIZE (gMemoryDescriptor); I++) {
     EFI_MEMORY_REGION_DESCRIPTOR D = gMemoryDescriptor[I];
-    // High-bank DRAM (>= 0x880000000) is derived dynamically from live FDT Free[] below;
-    // gMemoryDescriptor[] high-bank entries exist solely as the NULL-FDT static fallback.
-    if (D.Address >= 0x880000000ULL && D.MemoryType == Conv && D.ResourceType == SYS_MEM) {
-      continue;
-    }
     // Upstream uefi-sheng#9 reclamation, with Uke's compressed source, decode
     // destination and live FDT removed before the legacy handoff is split.
     BOOLEAN Reclaim = D.Address == 0xa8000000ULL &&
