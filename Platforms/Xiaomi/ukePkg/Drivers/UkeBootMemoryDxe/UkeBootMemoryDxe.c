@@ -473,7 +473,7 @@ PublishInitrd (
   // Optional standard UEFI-compressed FAT. The original ABL buffer remains
   // reserved. Decode only into the lower, disjoint part of that reservation.
   if ((End - Start >= 512) &&
-      (ReadUnaligned32 ((UINT32 *)(UINTN)(Start + 4)) == 0x0A000000u)) {
+      (ReadUnaligned32 ((UINT32 *)(UINTN)(Start + 4)) == 0x0C000000u)) {
     UINT32 PackedSize = ReadUnaligned32 ((UINT32 *)(UINTN)Start);
     UINT32 ExpandedSize = 0;
     UINT32 ScratchSize = 0;
