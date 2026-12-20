@@ -400,6 +400,7 @@ PublishInitrd (
   UINT64      End;
   EFI_GCD_MEMORY_SPACE_DESCRIPTOR  Descriptor;
   EFI_HANDLE  Handle;
+  BOOLEAN     Decoded;
 
   Chosen = FdtPathOffset (Fdt, "/chosen");
   if (Chosen < 0) {
@@ -480,7 +481,7 @@ PublishInitrd (
     RETURN_STATUS Result;
     CONST UINT64 Destination = 0xA8000000ULL;
     CONST UINT64 Capacity = 0x0C000000ULL; // 192 MiB, ends at 0xB4000000
-    BOOLEAN Decoded = FALSE;
+    Decoded = FALSE;
     UINT64 FdtStart = (UINT64)(UINTN)Fdt;
     UINT64 FdtEnd = FdtStart + FdtTotalSize (Fdt);
     if ((PackedSize > End - Start - 8) || (PackedSize == 0)) { mMemStatus.InitrdPublished = 107; return; }
