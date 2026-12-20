@@ -480,6 +480,7 @@ PublishInitrd (
     RETURN_STATUS Result;
     CONST UINT64 Destination = 0xA8000000ULL;
     CONST UINT64 Capacity = 0x0C000000ULL; // 192 MiB, ends at 0xB4000000
+    BOOLEAN Decoded = FALSE;
     UINT64 FdtStart = (UINT64)(UINTN)Fdt;
     UINT64 FdtEnd = FdtStart + FdtTotalSize (Fdt);
     if ((PackedSize > End - Start - 8) || (PackedSize == 0)) { mMemStatus.InitrdPublished = 107; return; }
@@ -518,6 +519,7 @@ PublishInitrd (
     }
     Start = Destination;
     End = Destination + ExpandedSize;
+    Decoded = TRUE;
     DEBUG ((DEBUG_ERROR, "UKEMEM: UEFI FAT decompressed %u to %u bytes\n", PackedSize, ExpandedSize));
   }
   if (((End - Start) % RAM_BLOCK_SIZE) != 0) {
@@ -529,9 +531,9 @@ PublishInitrd (
     }
   }
 
-  if ((End - Start < 512) ||
+  if (!Decoded && ((End - Start < 512) ||
       ((UINT8 *)(UINTN)Start)[510] != 0x55 ||
-      ((UINT8 *)(UINTN)Start)[511] != 0xAA) { mMemStatus.InitrdPublished = 114; return; }
+      ((UINT8 *)(UINTN)Start)[511] != 0xAA)) { mMemStatus.InitrdPublished = 114; return; }
 
   mRamBase                = (UINT8 *)(UINTN)Start;
   mMedia.MediaId          = 1;
